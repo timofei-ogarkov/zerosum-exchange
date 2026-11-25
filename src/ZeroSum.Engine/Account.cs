@@ -1,4 +1,5 @@
 namespace ZeroSum.Engine;
+
 public enum Asset
 {
     Usd,
@@ -23,7 +24,7 @@ public class Account
     }
     public void Deposit(Asset asset, decimal amount)
     {
-        if(amount <= 0)
+        if (amount <= 0)
         {
             throw new ArgumentException("Amount must be positive");
         }
@@ -31,11 +32,11 @@ public class Account
     }
     public void Reserve(Asset asset, decimal amount)
     {
-        if(amount <= 0)
+        if (amount <= 0)
         {
             throw new ArgumentException("Amount must be positive");
         }
-        if(amount > Available(asset))
+        if (amount > Available(asset))
         {
             throw new InvalidOperationException("Insufficient funds");
         }
@@ -44,15 +45,28 @@ public class Account
     }
     public void Release(Asset asset, decimal amount)
     {
-        if(amount <= 0)
+        if (amount <= 0)
         {
             throw new ArgumentException("Amount must be positive");
         }
-        if(amount > Reserved(asset))
+        if (amount > Reserved(asset))
         {
             throw new InvalidOperationException("Not enough reserved");
         }
         _reserved[asset] = Reserved(asset) - amount;
-         _available[asset] = Available(asset) + amount;
+        _available[asset] = Available(asset) + amount;
     }
+    public void SpendReserved(Asset asset, decimal amount)
+    {
+        if (amount <= 0)
+        {
+            throw new ArgumentException("Amount must be positive");
+        }
+        if (amount > Reserved(asset))
+        {
+            throw new InvalidOperationException("Not enough reserved");
+        }
+        _reserved[asset] = Reserved(asset) - amount;
+    }
+    
 }

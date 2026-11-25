@@ -70,4 +70,24 @@ public class AccountTests
         account.Reserve(Asset.Usd, 100m);
         Assert.Throws<InvalidOperationException>(() => account.Release(Asset.Usd, 150m));
     }
+    [Fact]
+    public void SpendReserved_WithinReserved_RemovesFromReserved()
+    {
+        var account = new Account("anna");
+        account.Deposit(Asset.Usd, 10000m);
+        account.Reserve(Asset.Usd, 301.50m);
+        account.SpendReserved(Asset.Usd, 301.50m);
+        
+        Assert.Equal(0m, account.Reserved(Asset.Usd));
+        Assert.Equal(9698.50m, account.Available(Asset.Usd));
+    }
+    [Fact]
+    public void SpendReserved_MoreThanReserved_Throws()
+    {
+        var account = new Account("anna");
+        account.Deposit(Asset.Usd, 10000m);
+        account.Reserve(Asset.Usd, 100m);
+
+        Assert.Throws<InvalidOperationException>(() => account.SpendReserved(Asset.Usd, 150m));
+    }
 }

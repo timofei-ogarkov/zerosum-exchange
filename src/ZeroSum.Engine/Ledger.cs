@@ -26,5 +26,23 @@ public class Ledger
         }
         return total;
     }
+    public void Settle(string buyerId, string sellerId, Trade trade)
+    {
+        var buyer = Get(buyerId);
+        var seller = Get(sellerId);
 
+        var cost = trade.Price * trade.Quantity;
+        if (buyer.Reserved(Asset.Usd) < cost)
+        {
+            throw new InvalidOperationException("Buyer has not reserved enough");
+        }
+        if (seller.Reserved(Asset.Gold) < trade.Quantity)
+        {
+            throw new InvalidOperationException("Seller has not reserved enough");
+        }
+        buyer.SpendReserved(Asset.Usd, cost);
+        buyer.Deposit(Asset.Gold, trade.Quantity);
+        seller.SpendReserved(Asset.Gold, trade.Quantity);
+        seller.Deposit(Asset.Usd, cost);
+    }
 }

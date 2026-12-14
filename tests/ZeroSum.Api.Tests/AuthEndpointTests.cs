@@ -122,7 +122,7 @@ public class AuthEndpointTests
     Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
     Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
     Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
-    Assert.Equal(JsonValueKind.Null, book.GetProperty("bestAsk").ValueKind);
+    Assert.Empty(book.GetProperty("asks").EnumerateArray());
   }
 
   [Fact]

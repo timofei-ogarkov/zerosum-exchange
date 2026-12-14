@@ -17,17 +17,17 @@ public class BookEndpointTests
   }
 
   [Fact]
-  public async Task GetBook_EmptyBook_ReturnsNullBestPrices()
+  public async Task GetBook_EmptyBook_ReturnsEmptySides()
   {
     using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
 
     var response = await client.GetAsync("/book");
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    var body = await response.Content.ReadAsStringAsync();
+    var book = await response.Content.ReadFromJsonAsync<JsonElement>();
 
-    Assert.Contains("\"bestBid\":null", body);
-    Assert.Contains("\"bestAsk\":null", body);
+    Assert.Empty(book.GetProperty("bids").EnumerateArray());
+    Assert.Empty(book.GetProperty("asks").EnumerateArray());
   }
 
   [Fact]
@@ -39,8 +39,7 @@ public class BookEndpointTests
     var response = await client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
 
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    var body = await client.GetStringAsync("/book");
-    Assert.Contains("\"bestAsk\":100.50", body);
+    Assert.Equal(100.50m, await BestAskAsync(client));
   }
 
   [Fact]
@@ -75,8 +74,7 @@ public class BookEndpointTests
     var deleteResponse = await client.DeleteAsync($"/orders/{orderId}");
 
     Assert.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
-    var bookBody = await client.GetStringAsync("/book");
-    Assert.Contains("\"bestAsk\":null", bookBody);
+    Assert.Null(await BestAskAsync(client));
   }
 
   [Fact]
@@ -274,8 +272,7 @@ public class BookEndpointTests
     var response = await bob.DeleteAsync($"/orders/{orderId}");
 
     Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-    var book = await anna.GetStringAsync("/book");
-    Assert.Contains("\"bestAsk\":101.00", book);
+    Assert.Equal(101.00m, await BestAskAsync(anna));
   }
 
   [Fact]
@@ -365,5 +362,32 @@ public class BookEndpointTests
       sums[reader.GetString(0)] = reader.GetDecimal(1);
     }
     return sums;
+  }
+
+  [Fact]
+  public async Task GetBook_TwoPrices_ReturnsTwoAskLevels()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var anna = await CreateLoggedInClientAsync(factory, "anna");
+    var bob = await CreateLoggedInClientAsync(factory, "bob");
+
+    await PlaceOrderAsync(anna, new { side = "Sell", type = "Limit", price = 101.00m, quantity = 2m });
+    await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 101.00m, quantity = 3m });
+    await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 102.00m, quantity = 1m });
+    await PlaceOrderAsync(anna, new { side = "Buy", type = "Limit", price = 99.00m, quantity = 4m });
+
+    var book = await anna.GetFromJsonAsync<JsonElement>("/book");
+    var asks = book.GetProperty("asks").EnumerateArray().Select(l => (l.GetProperty("price").GetDecimal(), l.GetProperty("quantity").GetDecimal())).ToList();
+    var bids = book.GetProperty("bids").EnumerateArray().Select(l => (l.GetProperty("price").GetDecimal(), l.GetProperty("quantity").GetDecimal())).ToList();
+
+    Assert.Equal(new[] { (101.00m, 5m), (102.00m, 1m) }, asks);
+    Assert.Equal(new[] { (99.00m, 4m) }, bids);
+  }
+
+  private static async Task<decimal?> BestAskAsync(HttpClient client)
+  {
+    var book = await client.GetFromJsonAsync<JsonElement>("/book");
+    var asks = book.GetProperty("asks");
+    return asks.GetArrayLength() == 0 ? null : asks[0].GetProperty("price").GetDecimal();
   }
 }

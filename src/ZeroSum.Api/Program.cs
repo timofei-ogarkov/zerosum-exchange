@@ -157,7 +157,7 @@ async Task<User?> FindUserAsync(string? nameOrEmail)
     return await db.Users.FirstOrDefaultAsync(u => u.UserName.ToLower() == key && !u.IsDeleted);
 }
 
-app.MapGet("/book", async () => await processor.ExecuteAsync(book => new {bestBid = book.BestBid(), bestAsk = book.BestAsk()}));
+app.MapGet("/book", async () => await processor.ExecuteAsync(BookView.From));
 app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
 {
     var traderId = user.Identity!.Name!;

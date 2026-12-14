@@ -11,6 +11,7 @@ public class ExchangeDbContext : DbContext
     }
 
     public DbSet<User> Users => Set<User>();
+    public DbSet<LedgerEntryRow> LedgerEntries => Set<LedgerEntryRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -21,6 +22,17 @@ public class ExchangeDbContext : DbContext
             user.Property(u => u.Email).HasMaxLength(254);
             user.HasIndex(u => u.UserName).IsUnique();
             user.HasIndex(u => u.Email).IsUnique();
+        });
+
+        modelBuilder.Entity<LedgerEntryRow>(entry =>
+        {
+            entry.ToTable("ledger_entries");
+            entry.Property(e => e.TraderId).HasMaxLength(20);
+            entry.Property(e => e.Asset).HasConversion<string>().HasMaxLength(8);
+            entry.Property(e => e.Bucket).HasConversion<string>().HasMaxLength(16);
+            entry.Property(e => e.Amount).HasPrecision(24, 6);
+            entry.Property(e => e.Reason).HasMaxLength(16);
+            entry.HasIndex(e => e.TraderId);
         });
 
         foreach (var entity in modelBuilder.Model.GetEntityTypes())

@@ -2,14 +2,23 @@ namespace ZeroSum.Engine;
 
 public class Ledger
 {
+    public const string BankId = "bank";
     private readonly Dictionary<string, Account> _accounts = new();
+    private readonly List<LedgerEntry> _pendingEntries = new();
+
+    public Ledger()
+    {
+        _accounts[BankId] = new Account(BankId, _pendingEntries, canGoNegative: true);
+    }
+    public IReadOnlyList<LedgerEntry> PendingEntries => _pendingEntries;
+    public IEnumerable<Account> Accounts => _accounts.Values;
     public Account Open(string traderId)
     {
         if (_accounts.ContainsKey(traderId))
         {
             throw new InvalidOperationException("Account already exists");
         }
-        var account = new Account(traderId);
+        var account = new Account(traderId, _pendingEntries);
         _accounts[traderId] = account;
         return account;
     }
@@ -20,6 +29,12 @@ public class Ledger
     public Account Get(string traderId)
     {
         return _accounts[traderId];
+    }
+    public void Fund(string traderId, Asset asset, decimal amount)
+    {
+        var account = Get(traderId);
+        Get(BankId).Withdraw(asset, amount, "fund");
+        account.Deposit(asset, amount, "fund");
     }
     public decimal Total(Asset asset)
     {
@@ -44,9 +59,15 @@ public class Ledger
         {
             throw new InvalidOperationException("Seller has not reserved enough");
         }
-        buyer.SpendReserved(Asset.Usd, cost);
-        buyer.Deposit(Asset.Gold, trade.Quantity);
-        seller.SpendReserved(Asset.Gold, trade.Quantity);
-        seller.Deposit(Asset.Usd, cost);
+        buyer.SpendReserved(Asset.Usd, cost, "trade");
+        seller.Deposit(Asset.Usd, cost, "trade");
+        seller.SpendReserved(Asset.Gold, trade.Quantity, "trade");
+        buyer.Deposit(Asset.Gold, trade.Quantity, "trade");
+    }
+    public List<LedgerEntry> TakeEntries()
+    {
+        var entries = _pendingEntries.ToList();
+        _pendingEntries.Clear();
+        return entries;
     }
 }

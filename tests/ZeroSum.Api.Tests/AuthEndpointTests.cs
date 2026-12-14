@@ -140,4 +140,15 @@ public class AuthEndpointTests
 
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);
   }
+
+  [Fact]
+  public async Task Register_BankName_ReturnsConflict()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var client = factory.CreateClient();
+
+    var response = await client.PostAsJsonAsync("/auth/register", new { userName = "Bank", email = "bank@example.com", password = "secret123" });
+
+    Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+  }
 }

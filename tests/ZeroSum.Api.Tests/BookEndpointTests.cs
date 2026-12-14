@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Npgsql;
 using static ZeroSum.Api.Tests.TestClients;
 
 namespace ZeroSum.Api.Tests;
@@ -296,5 +297,34 @@ public class BookEndpointTests
     Assert.Equal("Sell", order.GetProperty("side").GetString());
     Assert.Equal(101.00m, order.GetProperty("price").GetDecimal());
     Assert.Equal(3m, order.GetProperty("remaining").GetDecimal());
+  }
+
+  [Fact]
+  public async Task AfterTrade_DatabaseEntriesSumToZero()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var anna = await CreateLoggedInClientAsync(factory, "anna");
+    var bob = await CreateLoggedInClientAsync(factory, "bob");
+
+    await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 100.50m, quantity = 3m });
+    await PlaceOrderAsync(anna, new { side = "Buy", type = "Limit", price = 101.00m, quantity = 5m });
+
+    var sums = await SumEntriesByAssetAsync(factory.ConnectionString);
+    Assert.Equal(2, sums.Count);
+    Assert.All(sums.Values, sum => Assert.Equal(0m, sum));
+  }
+
+  private static async Task<Dictionary<string, decimal>> SumEntriesByAssetAsync(string connectionString)
+  {
+    await using var connection = new NpgsqlConnection(connectionString);
+    await connection.OpenAsync();
+    await using var command = new NpgsqlCommand("SELECT asset, SUM(amount) FROM ledger_entries GROUP BY asset", connection);
+    await using var reader = await command.ExecuteReaderAsync();
+    var sums = new Dictionary<string, decimal>();
+    while (await reader.ReadAsync())
+    {
+      sums[reader.GetString(0)] = reader.GetDecimal(1);
+    }
+    return sums;
   }
 }

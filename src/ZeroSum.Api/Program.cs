@@ -62,11 +62,10 @@ app.MapPost("/auth/register", async (RegisterRequest request, HttpContext http) 
     }
     var user = new User { UserName = request.UserName, Email = request.Email.Trim().ToLowerInvariant() };
     user.PasswordHash = hasher.HashPassword(user, request.Password);
-    var error = await processor.ExecuteAsync(book =>
+    string? error = await RunAsync<string?>((book, db) =>
     {
-        using var db = dbFactory.CreateDbContext();
         var lowerName = user.UserName.ToLowerInvariant();
-        if (db.Users.Any(u => u.UserName.ToLower() == lowerName))
+        if (lowerName == Ledger.BankId || db.Users.Any(u => u.UserName.ToLower() == lowerName))
         {
             return "User name is taken";
         }
@@ -75,10 +74,9 @@ app.MapPost("/auth/register", async (RegisterRequest request, HttpContext http) 
             return "Email is already registered";
         }
         db.Users.Add(user);
-        db.SaveChanges();
-        var account = ledger.Open(user.UserName);
-        account.Deposit(Asset.Usd, 10000m);
-        account.Deposit(Asset.Gold, 10m);
+        ledger.Open(user.UserName);
+        ledger.Fund(user.UserName, Asset.Usd, 10000m);
+        ledger.Fund(user.UserName, Asset.Gold, 10m);
         return null;
     });
     if (error is not null)
@@ -102,6 +100,48 @@ app.MapPost("/auth/login", async (LoginRequest request) =>
 
 app.MapPost("/auth/logout", () => Results.SignOut());
 
+Task<T> RunAsync<T>(Func<IOrderBook, ExchangeDbContext, T> work)
+{
+    return processor.ExecuteAsync(book =>
+    {
+        using var db = dbFactory.CreateDbContext();
+        try
+        {
+            var result = work(book, db);
+            SaveEntries(db);
+            db.SaveChanges();
+            return result;
+        }
+        catch
+        {
+            if (ledger.PendingEntries.Count > 0)
+            {
+                using var journal = dbFactory.CreateDbContext();
+                SaveEntries(journal);
+                journal.SaveChanges();
+            }
+            throw;
+        }
+    });
+}
+
+void SaveEntries(ExchangeDbContext db)
+{
+    var now = DateTimeOffset.UtcNow;
+    foreach (var entry in ledger.TakeEntries())
+    {
+        db.LedgerEntries.Add(new LedgerEntryRow
+        {
+            TraderId = entry.TraderId,
+            Asset = entry.Asset,
+            Bucket = entry.Bucket,
+            Amount = entry.Amount,
+            Reason = entry.Reason,
+            CreatedAt = now
+        });
+    }
+}
+
 async Task<User?> FindUserAsync(string? nameOrEmail)
 {
     if (string.IsNullOrWhiteSpace(nameOrEmail))
@@ -123,7 +163,7 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
     var traderId = user.Identity!.Name!;
     try
     {
-        var result = await processor.ExecuteAsync(book =>
+        var result = await RunAsync((book, db) =>
         {
             var order = new Order
             {
@@ -199,7 +239,7 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
 app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
 {
     var traderId = user.Identity!.Name!;
-    var outcome = await processor.ExecuteAsync(book =>
+    var outcome = await RunAsync((book, db) =>
     {
         if (!orders.TryGetValue(id, out var order))
         {
@@ -291,18 +331,16 @@ app.MapPost("/me/password", async (ChangePasswordRequest request, ClaimsPrincipa
 app.MapDelete("/me", async (ClaimsPrincipal user) =>
 {
     var userName = user.Identity!.Name!;
-    await processor.ExecuteAsync(book =>
+    await RunAsync((book, db) =>
     {
         foreach (var order in orders.Values.Where(o => o.TraderId == userName).ToList())
         {
             CancelOrder(book, order);
         }
-        using var db = dbFactory.CreateDbContext();
         var account = db.Users.Single(u => u.UserName == userName);
         account.IsDeleted = true;
         account.Email = null;
         account.PasswordHash = null;
-        db.SaveChanges();
         return true;
     });
     return Results.SignOut();

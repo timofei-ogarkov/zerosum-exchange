@@ -26,4 +26,12 @@ public static class TestClients
     var body = await response.Content.ReadFromJsonAsync<JsonElement>();
     return body.GetProperty("orderId").GetInt64();
   }
+
+  public static async Task<HttpClient> LogInClientAsync(WebApplicationFactory<Program> factory, string userName)
+  {
+    var client = factory.CreateClient();
+    var response = await client.PostAsJsonAsync("/auth/login", new { userName, password = "secret123" });
+    response.EnsureSuccessStatusCode();
+    return client;
+  }
 }

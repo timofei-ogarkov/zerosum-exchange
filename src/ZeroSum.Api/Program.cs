@@ -382,6 +382,44 @@ app.MapDelete("/me", async (ClaimsPrincipal user) =>
     return Results.SignOut();
 }).RequireAuthorization();
 
+await processor.ExecuteAsync(book =>
+{
+    using var db = dbFactory.CreateDbContext();
+    var balances = db.LedgerEntries
+        .GroupBy(e => new { e.TraderId, e.Asset, e.Bucket })
+        .Select(g => new { g.Key.TraderId, g.Key.Asset, g.Key.Bucket, Amount = g.Sum(e => e.Amount) })
+        .ToList();
+    foreach (var balance in balances.GroupBy(b => (b.TraderId, b.Asset)))
+    {
+        var (traderId, asset) = balance.Key;
+        var account = ledger.Contains(traderId) ? ledger.Get(traderId) : ledger.Open(traderId);
+        var available = balance.Where(b => b.Bucket == Bucket.Available).Sum(b => b.Amount);
+        var reserved = balance.Where(b => b.Bucket == Bucket.Reserved).Sum(b => b.Amount);
+        account.Restore(asset, available, reserved);
+    }
+    foreach (var row in db.Orders.Where(o => o.Status == OrderStatus.Open).OrderBy(o => o.Id).ToList())
+    {
+        var order = new Order
+        {
+            Id = row.Id,
+            TraderId = row.TraderId,
+            OrderSide = row.Side,
+            Type = row.Type,
+            Price = row.Price,
+            Quantity = row.Quantity,
+            Timestamp = row.CreatedAt
+        };
+        if (row.Filled > 0)
+        {
+            order.Fill(row.Filled);
+        }
+        book.Add(order);
+        orders[order.Id] = order;
+    }
+    nextId = (db.Orders.Max(o => (long?)o.Id) ?? 0) + 1;
+    return true;
+});
+
 app.Run();
 
 static ClaimsPrincipal CreatePrincipal(string userName)

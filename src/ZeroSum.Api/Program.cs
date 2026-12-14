@@ -115,22 +115,17 @@ User? FindUser(string? nameOrEmail)
 }
 
 app.MapGet("/book", async () => await processor.ExecuteAsync(book => new {bestBid = book.BestBid(), bestAsk = book.BestAsk()}));
-app.MapPost("/orders", async (OrderRequest request) =>
+app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
 {
+    var traderId = user.Identity!.Name!;
     try
     {
         var result = await processor.ExecuteAsync(book =>
         {
-            if (!ledger.Contains(request.TraderId))
-            {
-                var newAccount = ledger.Open(request.TraderId);
-                newAccount.Deposit(Asset.Usd, 10000m);
-                newAccount.Deposit(Asset.Gold, 10m);
-            }
             var order = new Order
             {
                 Id = nextId++,
-                TraderId = request.TraderId,
+                TraderId = traderId,
                 OrderSide = request.Side,
                 Type = request.Type,
                 Price = request.Price,
@@ -147,7 +142,7 @@ app.MapPost("/orders", async (OrderRequest request) =>
             }
             var asset = order.OrderSide == Side.Buy ? Asset.Usd : Asset.Gold;
             var amount = order.OrderSide == Side.Buy ? order.Price!.Value * order.Quantity : order.Quantity;
-            var account = ledger.Get(request.TraderId);
+            var account = ledger.Get(traderId);
             account.Reserve(asset, amount);
             orders[order.Id] = order;
             List<Trade> trades;
@@ -196,7 +191,7 @@ app.MapPost("/orders", async (OrderRequest request) =>
     {
         return Results.BadRequest(new { error = ex.Message });
     }
-});
+}).RequireAuthorization();
 
 app.MapDelete("/orders/{id}", async (long id) =>
 {
@@ -227,26 +222,25 @@ app.MapDelete("/orders/{id}", async (long id) =>
         return Results.Ok();
     }
     return Results.NotFound();
-});
+}).RequireAuthorization();
 
-app.MapGet("/accounts/{traderId}", async (string traderId) =>
+app.MapGet("/me", async (ClaimsPrincipal user) =>
 {
+    var traderId = user.Identity!.Name!;
     return await processor.ExecuteAsync(book =>
     {
-        if (!ledger.Contains(traderId))
-        {
-            return Results.NotFound();
-        }
         var account = ledger.Get(traderId);
-        return Results.Ok(new
+        return new
         {
+            userName = traderId,
             usdAvailable = account.Available(Asset.Usd),
             usdReserved = account.Reserved(Asset.Usd),
             goldAvailable = account.Available(Asset.Gold),
             goldReserved = account.Reserved(Asset.Gold)
-        });
+        };
     });
-});
+}).RequireAuthorization();
+
 app.Run();
 
 static ClaimsPrincipal CreatePrincipal(string userName)

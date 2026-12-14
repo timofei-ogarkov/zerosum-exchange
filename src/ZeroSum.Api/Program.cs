@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using ZeroSum.Api;
 using ZeroSum.Api.Auth;
 using ZeroSum.Api.Data;
+using ZeroSum.Api.Live;
 using ZeroSum.Engine;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -27,6 +28,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     };
 });
 builder.Services.AddAuthorization();
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<LiveUpdates>();
 builder.Services.AddDbContextFactory<ExchangeDbContext>((services, options) =>
     options.UseNpgsql(services.GetRequiredService<IConfiguration>().GetConnectionString("Exchange")));
 var app = builder.Build();
@@ -39,6 +42,9 @@ using (var db = dbFactory.CreateDbContext())
     db.Database.Migrate();
 }
 
+app.MapHub<MarketHub>("/hubs/market");
+
+var live = app.Services.GetRequiredService<LiveUpdates>();
 var processor = new OrderBookProcessor(new BitmapOrderBook());
 var ledger = new Ledger();
 var orders = new Dictionary<long, Order>();
@@ -247,6 +253,7 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
             {
                 SaveOrderState(db, resting, resting.IsFilled ? OrderStatus.Filled : OrderStatus.Open);
             }
+            live.ToAll("BookUpdated", BookView.From(book));
             return new { orderId = order.Id, trades };
         });
         return Results.Ok(result);
@@ -278,6 +285,7 @@ app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
         {
             return CancelOutcome.NotFound;
         }
+        live.ToAll("BookUpdated", BookView.From(book));
         return CancelOutcome.Cancelled;
     });
     return outcome switch
@@ -373,6 +381,7 @@ app.MapDelete("/me", async (ClaimsPrincipal user) =>
         {
             CancelOrder(book, db, order);
         }
+        live.ToAll("BookUpdated", BookView.From(book));
         var account = db.Users.Single(u => u.UserName == userName);
         account.IsDeleted = true;
         account.Email = null;

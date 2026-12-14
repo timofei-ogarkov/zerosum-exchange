@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using static ZeroSum.Api.Tests.TestClients;
 
 namespace ZeroSum.Api.Tests;
 
@@ -79,5 +81,40 @@ public class AuthEndpointTests
     var response = await client.PostAsJsonAsync("/auth/login", new { userName = "Anna@Example.com", password = "secret123" });
 
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+  }
+
+  [Fact]
+  public async Task ChangePassword_OldPasswordStopsWorking()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = await CreateLoggedInClientAsync(factory, "anna");
+
+    var wrongOld = await client.PostAsJsonAsync("/me/password", new { oldPassword = "nope12345", newPassword = "newsecret1" });
+    var change = await client.PostAsJsonAsync("/me/password", new { oldPassword = "secret123", newPassword = "newsecret1" });
+    var oldLogin = await client.PostAsJsonAsync("/auth/login", new { userName = "anna", password = "secret123" });
+    var newLogin = await client.PostAsJsonAsync("/auth/login", new { userName = "anna", password = "newsecret1" });
+
+    Assert.Equal(HttpStatusCode.Unauthorized, wrongOld.StatusCode);
+    Assert.Equal(HttpStatusCode.OK, change.StatusCode);
+    Assert.Equal(HttpStatusCode.Unauthorized, oldLogin.StatusCode);
+    Assert.Equal(HttpStatusCode.OK, newLogin.StatusCode);
+  }
+
+  [Fact]
+  public async Task DeleteMe_CannotLogInAgain()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = await CreateLoggedInClientAsync(factory, "anna");
+    await PlaceOrderAsync(client, new { side = "Sell", type = "Limit", price = 101.00m, quantity = 2m });
+
+    var delete = await client.DeleteAsync("/me");
+    var login = await client.PostAsJsonAsync("/auth/login", new { userName = "anna", password = "secret123" });
+    var me = await client.GetAsync("/me");
+    var book = await client.GetFromJsonAsync<JsonElement>("/book");
+
+    Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
+    Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
+    Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
+    Assert.Equal(JsonValueKind.Null, book.GetProperty("bestAsk").ValueKind);
   }
 }

@@ -206,20 +206,10 @@ app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
         {
             return CancelOutcome.Forbidden;
         }
-        if (!book.Cancel(id))
+        if (!CancelOrder(book, order))
         {
             return CancelOutcome.NotFound;
         }
-        var account = ledger.Get(order.TraderId);
-        if (order.OrderSide == Side.Buy)
-        {
-            account.Release(Asset.Usd, order.Price!.Value * order.RemainingQuantity);
-        }
-        else
-        {
-            account.Release(Asset.Gold, order.RemainingQuantity);
-        }
-        orders.Remove(id);
         return CancelOutcome.Cancelled;
     });
     return outcome switch
@@ -229,6 +219,25 @@ app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
         _ => Results.NotFound()
     };
 }).RequireAuthorization();
+
+bool CancelOrder(IOrderBook book, Order order)
+{
+    if (!book.Cancel(order.Id))
+    {
+        return false;
+    }
+    var account = ledger.Get(order.TraderId);
+    if (order.OrderSide == Side.Buy)
+    {
+        account.Release(Asset.Usd, order.Price!.Value * order.RemainingQuantity);
+    }
+    else
+    {
+        account.Release(Asset.Gold, order.RemainingQuantity);
+    }
+    orders.Remove(order.Id);
+    return true;
+}
 
 app.MapGet("/orders/mine", async (ClaimsPrincipal user) =>
 {
@@ -255,6 +264,42 @@ app.MapGet("/me", async (ClaimsPrincipal user) =>
             goldReserved = account.Reserved(Asset.Gold)
         };
     });
+}).RequireAuthorization();
+
+app.MapPost("/me/password", async (ChangePasswordRequest request, ClaimsPrincipal user) =>
+{
+    var userName = user.Identity!.Name!;
+    if (request.NewPassword is null || request.NewPassword.Length < 8)
+    {
+        return Results.BadRequest(new { error = "Password must be at least 8 characters" });
+    }
+    var account = await processor.ExecuteAsync(book => FindUser(userName));
+    if (account is null || account.PasswordHash is null || request.OldPassword is null
+        || hasher.VerifyHashedPassword(account, account.PasswordHash, request.OldPassword) == PasswordVerificationResult.Failed)
+    {
+        return Results.Json(new { error = "Current password is wrong" }, statusCode: StatusCodes.Status401Unauthorized);
+    }
+    var newHash = hasher.HashPassword(account, request.NewPassword);
+    await processor.ExecuteAsync(book => account.PasswordHash = newHash);
+    return Results.Ok();
+}).RequireAuthorization();
+
+app.MapDelete("/me", async (ClaimsPrincipal user) =>
+{
+    var userName = user.Identity!.Name!;
+    await processor.ExecuteAsync(book =>
+    {
+        foreach (var order in orders.Values.Where(o => o.TraderId == userName).ToList())
+        {
+            CancelOrder(book, order);
+        }
+        var account = users[userName];
+        account.IsDeleted = true;
+        account.Email = null;
+        account.PasswordHash = null;
+        return true;
+    });
+    return Results.SignOut();
 }).RequireAuthorization();
 
 app.Run();

@@ -269,4 +269,25 @@ public class BookEndpointTests
     var book = await anna.GetStringAsync("/book");
     Assert.Contains("\"bestAsk\":101.00", book);
   }
+
+  [Fact]
+  public async Task GetMyOrders_AfterOneCancel_ReturnsOne()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var anna = await CreateLoggedInClientAsync(factory, "anna");
+    var bob = await CreateLoggedInClientAsync(factory, "bob");
+
+    long first = await PlaceOrderAsync(anna, new { side = "Buy", type = "Limit", price = 99.00m, quantity = 2m });
+    long second = await PlaceOrderAsync(anna, new { side = "Sell", type = "Limit", price = 101.00m, quantity = 3m });
+    await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 102.00m, quantity = 1m });
+    await anna.DeleteAsync($"/orders/{first}");
+
+    var mine = await anna.GetFromJsonAsync<JsonElement>("/orders/mine");
+
+    var order = Assert.Single(mine.EnumerateArray());
+    Assert.Equal(second, order.GetProperty("orderId").GetInt64());
+    Assert.Equal("Sell", order.GetProperty("side").GetString());
+    Assert.Equal(101.00m, order.GetProperty("price").GetDecimal());
+    Assert.Equal(3m, order.GetProperty("remaining").GetDecimal());
+  }
 }

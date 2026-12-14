@@ -230,6 +230,16 @@ app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
     };
 }).RequireAuthorization();
 
+app.MapGet("/orders/mine", async (ClaimsPrincipal user) =>
+{
+    var traderId = user.Identity!.Name!;
+    return await processor.ExecuteAsync(book => orders.Values
+        .Where(o => o.TraderId == traderId)
+        .OrderBy(o => o.Id)
+        .Select(OrderView.From)
+        .ToList());
+}).RequireAuthorization();
+
 app.MapGet("/me", async (ClaimsPrincipal user) =>
 {
     var traderId = user.Identity!.Name!;

@@ -45,12 +45,21 @@ No real money, no crypto. It is a training ground and an engineering showcase.
   | `DELETE` | `/me` 🔒 | cancels my orders, returns their reserves, closes the account and logs out |
 
   The server sets the order id and the timestamp, so a client cannot claim an earlier place in the queue. The trader is never part of the request body: it is the name in the login cookie, so nobody can spend someone else's money by typing their name.
-- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 28 API tests, 101 in total.
+- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 34 API tests, 110 in total.
 - Accounts, reserves and settlement. `Account` keeps an *available* and a *reserved* balance per asset (USD and GOLD); `Ledger` holds one account per trader. Signing up opens an account with 10,000 USD and 10 GOLD. Every order reserves its funds before it reaches the book: a buy of 3 GOLD at 100.50 moves 301.50 USD to *reserved*, a sell of 5 GOLD moves 5 GOLD. If the balance is short, the order is rejected with `400` and the book never sees it, so two orders of 150 USD on a 200 USD balance cannot both pass. Each trade is settled with double entry (`Ledger.Settle`): the buyer's reserved USD goes to the seller, the seller's reserved GOLD goes to the buyer, and the total of each asset stays the same. A buy that fills below its limit gets the difference back; the unfilled part of a market sell is returned; a cancel returns the reserve of the remaining quantity. All of this runs inside the same queue as the book, so balances are never touched from two threads.
 - Market buys are rejected for now: how much USD they will spend is unknown until they fill.
 - Sign-up and log-in with ASP.NET Core cookie authentication. Passwords are stored only as `PasswordHasher` hashes (PBKDF2), and a wrong password and an unknown name get the same `401`, so the answer does not reveal who has an account. The cookie is `HttpOnly`: scripts on the page cannot read it. The site and the API will live on one domain, so a cookie is simpler and safer here than a JWT kept in the browser. A deleted account keeps its ledger history, because removing it would change the sum of balances; its email and password hash are erased and it can no longer log in.
 - Tests run on GitHub Actions on every push.
-- **Next:** PostgreSQL as the journal, then live updates over SignalR.
+- PostgreSQL is the journal; the engine stays in memory. Every piece of work in the queue ends with one `SaveChanges`, which EF Core runs in one transaction: the new order, the resting orders it filled, the trades and the ledger entries are saved together or not at all. Money is recorded as double entry in `ledger_entries`: every operation writes rows whose sum per asset is zero. A reserve of 301.50 USD writes *anna, USD, available, −301.50* and *anna, USD, reserved, +301.50*; the starting 10,000 USD comes from a service account `bank`, whose balance goes negative (*anna, available, +10,000* and *bank, available, −10,000*). So one query checks the whole exchange:
+
+  ```sql
+  SELECT asset, SUM(amount) FROM ledger_entries GROUP BY asset;  -- 0 for every asset, always
+  ```
+
+  On startup the API rebuilds the engine from the journal: balances are the sums of the entries per trader, asset and bucket; open orders are put back into the book in id order with their filled quantity, and they cannot cross because they did not cross before; the next order id continues from the largest saved one. A test restarts the server in the middle of trading and checks that the book, both traders' balances, their open orders and the next order id are the same as before.
+- Numbers are `decimal` in C# and `numeric` in PostgreSQL, never floating point: prices `numeric(18,2)`, GOLD quantities `numeric(18,4)` (quantities must be a multiple of 0.0001), ledger amounts `numeric(24,6)`, because a price with 2 decimals times a quantity with 4 has up to 6.
+- API tests run against a real PostgreSQL in a container (Testcontainers): one container for the whole run, a fresh database for every test.
+- **Next:** live updates over SignalR, then the website.
 
 The walkthrough below describes how the finished exchange will behave.
 
@@ -133,22 +142,22 @@ These invariants are the target of the project. Each one will be checked by auto
 
 ```
 Browser (SvelteKit) / Bots
-        │  REST
+        │  REST, login cookie
         ▼
-  ASP.NET Core API ── validation, idempotency
+  ASP.NET Core API ── validation, who is the trader (from the cookie)
         │
-  Fund reservation ── PostgreSQL transaction
+  One queue ───────── OrderBookProcessor, System.Threading.Channels, strict order
         │
-  Per-pair queue ──── System.Threading.Channels, strict order
-        │
-  Matching engine ─── one thread per pair, order book in memory
-        │
-  Trade settlement ── double entry, one transaction
+  In one piece of work, on one thread:
+    Fund reservation ── available → reserved, or reject
+    Matching engine ─── order book in memory
+    Settlement ──────── double entry, entries sum to zero
+    Journal ─────────── orders, trades, entries: one SaveChanges, one transaction
         │
   SignalR hub ─────── order book and trades pushed to every client
 ```
 
-**Key decision:** each trading pair is processed by a single thread, so the order book needs no locks and has no races, while money moves only inside database transactions.
+**Key decision:** the book and the balances are changed by a single thread, so they need no locks and have no races. PostgreSQL is the journal of everything that thread did, and after a restart the engine is rebuilt from it.
 
 ## Tech stack
 
@@ -171,7 +180,7 @@ Browser (SvelteKit) / Bots
 - [x] HTTP API: order book, placing and cancelling orders, one queue per book
 - [x] Accounts, fund reservation, double-entry settlement
 - [x] Sign-up and log-in with a cookie; orders only for logged-in users
-- [ ] PostgreSQL journal and recovery after a restart
+- [x] PostgreSQL journal and recovery after a restart
 - [ ] Live updates over SignalR
 - [ ] Live UI: order book, trades, order form, balances
 - [ ] Bots and public demo
@@ -180,7 +189,7 @@ Browser (SvelteKit) / Bots
 
 ## Accounts
 
-Users live in memory for now and move to PostgreSQL next. With `curl`, `-c cookies.txt` saves the login cookie and `-b cookies.txt` sends it back:
+With `curl`, `-c cookies.txt` saves the login cookie and `-b cookies.txt` sends it back:
 
 ```
 curl -c cookies.txt -X POST http://localhost:5068/auth/register -H "Content-Type: application/json" -d '{"userName":"anna","email":"anna@example.com","password":"secret123"}'
@@ -192,10 +201,18 @@ curl -b cookies.txt http://localhost:5068/orders/mine
 
 ## Getting started
 
-Run the tests:
+You need the .NET 10 SDK and Docker. Run the tests (the API tests start their own PostgreSQL container):
 
 ```
 dotnet test
+```
+
+Start the development database and apply the migrations (the API also applies them on startup):
+
+```
+docker compose up -d db
+dotnet tool restore
+dotnet ef database update --project src/ZeroSum.Api
 ```
 
 Run the API and send an order:

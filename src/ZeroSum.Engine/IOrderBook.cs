@@ -7,4 +7,5 @@ public interface IOrderBook
     decimal? BestAsk();
     decimal QuantityAt(Side side, decimal price);
     bool Cancel(long orderId);
+    IReadOnlyList<PriceLevel> Levels(Side side, int depth);
 }

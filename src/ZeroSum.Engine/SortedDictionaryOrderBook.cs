@@ -146,4 +146,20 @@ public class SortedDictionaryOrderBook : IOrderBook
         _orders.Remove(orderId);
         return true;
     }
+
+    public IReadOnlyList<PriceLevel> Levels(Side side, int depth)
+    {
+        var shelf = side == Side.Buy ? _bids.Reverse() : _asks;
+        var result = new List<PriceLevel>();
+        foreach (var level in shelf.Take(depth))
+        {
+            decimal total = 0m;
+            foreach (var order in level.Value)
+            {
+                total += order.RemainingQuantity;
+            }
+            result.Add(new PriceLevel(level.Key, total));
+        }
+        return result;
+    }
 }

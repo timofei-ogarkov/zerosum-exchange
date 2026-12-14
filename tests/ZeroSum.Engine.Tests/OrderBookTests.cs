@@ -324,4 +324,32 @@ public abstract class OrderBookTests
         Assert.Null(book.BestAsk());
         Assert.False(book.Cancel(1));
     }
+
+    [Fact]
+    public void Levels_ThreeOrdersOnTwoPrices_ReturnsTwoLevelsWithTotals()
+    {
+        var book = CreateBook();
+        book.Add(CreateOrder(Side.Sell, 101.00m, 1, 2m));
+        book.Add(CreateOrder(Side.Sell, 101.00m, 2, 3m));
+        book.Add(CreateOrder(Side.Sell, 102.00m, 3, 1m));
+
+        var asks = book.Levels(Side.Sell, 10);
+
+        Assert.Equal(new[] { new PriceLevel(101.00m, 5m), new PriceLevel(102.00m, 1m) }, asks);
+        Assert.Empty(book.Levels(Side.Buy, 10));
+    }
+
+    [Fact]
+    public void Levels_Bids_BestFirstAndLimitedByDepth()
+    {
+        var book = CreateBook();
+        book.Add(CreateOrder(Side.Buy, 98.00m, 1, 1m));
+        book.Add(CreateOrder(Side.Buy, 99.50m, 2, 2m));
+        book.Add(CreateOrder(Side.Buy, 99.00m, 3, 3m));
+        book.Add(CreateOrder(Side.Sell, 99.50m, 4, 0.5m));
+
+        var bids = book.Levels(Side.Buy, 2);
+
+        Assert.Equal(new[] { new PriceLevel(99.50m, 1.5m), new PriceLevel(99.00m, 3m) }, bids);
+    }
 }

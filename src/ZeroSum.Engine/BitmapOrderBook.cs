@@ -4,7 +4,7 @@ namespace ZeroSum.Engine;
 public class BitmapOrderBook : IOrderBook
 {
     public const decimal LowPrice = 0.00m;
-    public const int Levels = 262144;
+    public const int GridSize = 262144;
 
     private readonly Dictionary<int, LinkedList<Order>> _bidLevels = new();
     private readonly ulong[] _bidWords = new ulong[4096];
@@ -48,7 +48,7 @@ public class BitmapOrderBook : IOrderBook
             throw new ArgumentException("Price must be a multiple of the tick size", nameof(order));
         }
         int position = ToPosition(price);
-        if (!isMarket && (position < 0 || position >= Levels))
+        if (!isMarket && (position < 0 || position >= GridSize))
         {
             throw new ArgumentException("Price is outside the book's price grid", nameof(order));
         }
@@ -177,6 +177,24 @@ public class BitmapOrderBook : IOrderBook
         }
         _orders.Remove(orderId);
         return true;
+    }
+
+    public IReadOnlyList<PriceLevel> Levels(Side side, int depth)
+    {
+        bool isBuy = side == Side.Buy;
+        var levels = isBuy ? _bidLevels : _askLevels;
+        var positions = isBuy ? levels.Keys.OrderDescending() : levels.Keys.Order();
+        var result = new List<PriceLevel>();
+        foreach (var position in positions.Take(depth))
+        {
+            decimal total = 0m;
+            foreach (var order in levels[position])
+            {
+                total += order.RemainingQuantity;
+            }
+            result.Add(new PriceLevel(ToPrice(position), total));
+        }
+        return result;
     }
 
     private void SetBit(Side side, int position)

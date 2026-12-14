@@ -96,7 +96,28 @@ app.MapPost("/orders", async (OrderRequest request) =>
 
 app.MapDelete("/orders/{id}", async (long id) =>
 {
-    var cancelled = await processor.ExecuteAsync(book => book.Cancel(id));
+    var cancelled = await processor.ExecuteAsync(book =>
+    {
+        if (!orders.TryGetValue(id, out var order))
+        {
+            return false;
+        }
+        if (!book.Cancel(id))
+        {
+            return false;
+        }
+        var account = ledger.Get(order.TraderId);
+        if (order.OrderSide == Side.Buy)
+        {
+            account.Release(Asset.Usd, order.Price!.Value * order.RemainingQuantity);
+        }
+        else
+        {
+            account.Release(Asset.Gold, order.RemainingQuantity);
+        }
+        orders.Remove(id);
+        return true;
+    });
     if (cancelled)
     {
         return Results.Ok();

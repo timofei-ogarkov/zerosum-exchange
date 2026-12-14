@@ -210,6 +210,37 @@ public class BookEndpointTests
     Assert.Equal(0m, anna.GetProperty("goldReserved").GetDecimal());
   }
 
+  [Fact]
+  public async Task DeleteOrder_ReleasesReserve()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Buy", type = "Limit", price = 99.00m, quantity = 2m });
+    var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+    await client.DeleteAsync($"/orders/{body.GetProperty("orderId").GetInt64()}");
+
+    var anna = await GetAccountAsync(client, "anna");
+    Assert.Equal(10000m, anna.GetProperty("usdAvailable").GetDecimal());
+    Assert.Equal(0m, anna.GetProperty("usdReserved").GetDecimal());
+  }
+
+  [Fact]
+  public async Task DeleteOrder_PartlyFilled_ReleasesOnlyRemainder()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Buy", type = "Limit", price = 100.00m, quantity = 5m });
+    var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+    await client.PostAsJsonAsync("/orders", new { traderId = "bob", side = "Sell", type = "Limit", price = 100.00m, quantity = 2m });
+    await client.DeleteAsync($"/orders/{body.GetProperty("orderId").GetInt64()}");
+
+    var anna = await GetAccountAsync(client, "anna");
+    Assert.Equal(0m, anna.GetProperty("usdReserved").GetDecimal());
+    Assert.Equal(9800m, anna.GetProperty("usdAvailable").GetDecimal());
+  }
+
   private static async Task<JsonElement> GetAccountAsync(HttpClient client, string traderId)
   {
     return await client.GetFromJsonAsync<JsonElement>($"/accounts/{traderId}");

@@ -36,10 +36,13 @@ No real money, no crypto. It is a training ground and an engineering showcase.
   | `GET` | `/book` | best bid and best ask |
   | `POST` | `/orders` | `{ orderId, trades }`; `400` with the error message for an invalid order |
   | `DELETE` | `/orders/{id}` | `200` if the order was cancelled, `404` if there is no such resting order |
+  | `GET` | `/accounts/{traderId}` | `{ usdAvailable, usdReserved, goldAvailable, goldReserved }`; `404` for an unknown trader |
 
-  The request body carries side, type, price and quantity only. The server sets the id and the timestamp, so a client cannot claim an earlier place in the queue.
-- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 6 API tests, 62 in total.
-- **Next:** accounts with fund reservation and the double-entry ledger, then live updates over SignalR.
+  The request body carries the trader, side, type, price and quantity. The server sets the id and the timestamp, so a client cannot claim an earlier place in the queue.
+- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 16 API tests, 89 in total.
+- Accounts, reserves and settlement. `Account` keeps an *available* and a *reserved* balance per asset (USD and GOLD); `Ledger` holds one account per trader. A trader's first order opens an account with 10,000 USD and 10 GOLD. Every order reserves its funds before it reaches the book: a buy of 3 GOLD at 100.50 moves 301.50 USD to *reserved*, a sell of 5 GOLD moves 5 GOLD. If the balance is short, the order is rejected with `400` and the book never sees it, so two orders of 150 USD on a 200 USD balance cannot both pass. Each trade is settled with double entry (`Ledger.Settle`): the buyer's reserved USD goes to the seller, the seller's reserved GOLD goes to the buyer, and the total of each asset stays the same. A buy that fills below its limit gets the difference back; the unfilled part of a market sell is returned; a cancel returns the reserve of the remaining quantity. All of this runs inside the same queue as the book, so balances are never touched from two threads.
+- Market buys are rejected for now: how much USD they will spend is unknown until they fill.
+- **Next:** sign-up and log-in, then PostgreSQL as the journal, then live updates over SignalR.
 
 The walkthrough below describes how the finished exchange will behave.
 
@@ -158,7 +161,7 @@ Browser (SvelteKit) / Bots
 - [x] Price tick rule, market orders, cancellation
 - [x] Price-grid order book with bitmap search, benchmarked against `SortedDictionaryOrderBook`
 - [x] HTTP API: order book, placing and cancelling orders, one queue per book
-- [ ] Accounts, fund reservation, double-entry ledger
+- [x] Accounts, fund reservation, double-entry settlement
 - [ ] Live UI: order book, trades, order form, balances
 - [ ] Bots and public demo
 - [ ] Race test, crash-recovery test, benchmarks
@@ -176,8 +179,9 @@ Run the API and send an order:
 
 ```
 dotnet run --project src/ZeroSum.Api
-curl -X POST http://localhost:5068/orders -H "Content-Type: application/json" -d '{"side":"Sell","type":"Limit","price":100.50,"quantity":5}'
+curl -X POST http://localhost:5068/orders -H "Content-Type: application/json" -d '{"traderId":"anna","side":"Sell","type":"Limit","price":100.50,"quantity":5}'
 curl http://localhost:5068/book
+curl http://localhost:5068/accounts/anna
 curl -X DELETE http://localhost:5068/orders/1
 ```
 

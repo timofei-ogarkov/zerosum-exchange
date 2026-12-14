@@ -42,7 +42,6 @@ using (var db = dbFactory.CreateDbContext())
 var processor = new OrderBookProcessor(new BitmapOrderBook());
 var ledger = new Ledger();
 var orders = new Dictionary<long, Order>();
-var users = new Dictionary<string, User>(StringComparer.OrdinalIgnoreCase);
 var hasher = new PasswordHasher<User>();
 var userNamePattern = new Regex("^[A-Za-z0-9]{3,20}$");
 long nextId = 1;
@@ -65,16 +64,18 @@ app.MapPost("/auth/register", async (RegisterRequest request, HttpContext http) 
     user.PasswordHash = hasher.HashPassword(user, request.Password);
     var error = await processor.ExecuteAsync(book =>
     {
-        if (users.ContainsKey(user.UserName))
+        using var db = dbFactory.CreateDbContext();
+        var lowerName = user.UserName.ToLowerInvariant();
+        if (db.Users.Any(u => u.UserName.ToLower() == lowerName))
         {
             return "User name is taken";
         }
-        if (users.Values.Any(u => u.Email == user.Email))
+        if (db.Users.Any(u => u.Email == user.Email))
         {
             return "Email is already registered";
         }
-        user.Id = users.Count + 1;
-        users[user.UserName] = user;
+        db.Users.Add(user);
+        db.SaveChanges();
         var account = ledger.Open(user.UserName);
         account.Deposit(Asset.Usd, 10000m);
         account.Deposit(Asset.Gold, 10m);
@@ -90,7 +91,7 @@ app.MapPost("/auth/register", async (RegisterRequest request, HttpContext http) 
 
 app.MapPost("/auth/login", async (LoginRequest request) =>
 {
-    var user = await processor.ExecuteAsync(book => FindUser(request.UserName));
+    var user = await FindUserAsync(request.UserName);
     if (user is null || user.PasswordHash is null || request.Password is null
         || hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
     {
@@ -101,27 +102,19 @@ app.MapPost("/auth/login", async (LoginRequest request) =>
 
 app.MapPost("/auth/logout", () => Results.SignOut());
 
-User? FindUser(string? nameOrEmail)
+async Task<User?> FindUserAsync(string? nameOrEmail)
 {
     if (string.IsNullOrWhiteSpace(nameOrEmail))
     {
         return null;
     }
-    User? user;
-    if (nameOrEmail.Contains('@'))
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var key = nameOrEmail.Trim().ToLowerInvariant();
+    if (key.Contains('@'))
     {
-        var email = nameOrEmail.Trim().ToLowerInvariant();
-        user = users.Values.FirstOrDefault(u => u.Email == email);
+        return await db.Users.FirstOrDefaultAsync(u => u.Email == key && !u.IsDeleted);
     }
-    else
-    {
-        users.TryGetValue(nameOrEmail, out user);
-    }
-    if (user is null || user.IsDeleted)
-    {
-        return null;
-    }
-    return user;
+    return await db.Users.FirstOrDefaultAsync(u => u.UserName.ToLower() == key && !u.IsDeleted);
 }
 
 app.MapGet("/book", async () => await processor.ExecuteAsync(book => new {bestBid = book.BestBid(), bestAsk = book.BestAsk()}));
@@ -283,14 +276,15 @@ app.MapPost("/me/password", async (ChangePasswordRequest request, ClaimsPrincipa
     {
         return Results.BadRequest(new { error = "Password must be at least 8 characters" });
     }
-    var account = await processor.ExecuteAsync(book => FindUser(userName));
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var account = await db.Users.FirstOrDefaultAsync(u => u.UserName == userName && !u.IsDeleted);
     if (account is null || account.PasswordHash is null || request.OldPassword is null
         || hasher.VerifyHashedPassword(account, account.PasswordHash, request.OldPassword) == PasswordVerificationResult.Failed)
     {
         return Results.Json(new { error = "Current password is wrong" }, statusCode: StatusCodes.Status401Unauthorized);
     }
-    var newHash = hasher.HashPassword(account, request.NewPassword);
-    await processor.ExecuteAsync(book => account.PasswordHash = newHash);
+    account.PasswordHash = hasher.HashPassword(account, request.NewPassword);
+    await db.SaveChangesAsync();
     return Results.Ok();
 }).RequireAuthorization();
 
@@ -303,10 +297,12 @@ app.MapDelete("/me", async (ClaimsPrincipal user) =>
         {
             CancelOrder(book, order);
         }
-        var account = users[userName];
+        using var db = dbFactory.CreateDbContext();
+        var account = db.Users.Single(u => u.UserName == userName);
         account.IsDeleted = true;
         account.Email = null;
         account.PasswordHash = null;
+        db.SaveChanges();
         return true;
     });
     return Results.SignOut();

@@ -124,4 +124,20 @@ public class AuthEndpointTests
     Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
     Assert.Equal(JsonValueKind.Null, book.GetProperty("bestAsk").ValueKind);
   }
+
+  [Fact]
+  public async Task Register_ThenRestart_CanStillLogIn()
+  {
+    var connectionString = _db.NewDatabase();
+    using (var first = new ExchangeFactory(connectionString))
+    {
+      await CreateLoggedInClientAsync(first, "anna");
+    }
+
+    using var second = new ExchangeFactory(connectionString);
+    var client = second.CreateClient();
+    var response = await client.PostAsJsonAsync("/auth/login", new { userName = "anna", password = "secret123" });
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+  }
 }

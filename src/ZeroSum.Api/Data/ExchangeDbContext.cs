@@ -19,6 +19,8 @@ public class ExchangeDbContext : DbContext
             user.ToTable("users");
             user.Property(u => u.UserName).HasMaxLength(20);
             user.Property(u => u.Email).HasMaxLength(254);
+            user.HasIndex(u => u.UserName).IsUnique();
+            user.HasIndex(u => u.Email).IsUnique();
         });
 
         foreach (var entity in modelBuilder.Model.GetEntityTypes())

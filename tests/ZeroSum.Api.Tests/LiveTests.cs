@@ -35,6 +35,36 @@ public class LiveTests
     Assert.Equal(5m, ask.GetProperty("quantity").GetDecimal());
   }
 
+  [Fact]
+  public async Task CrossingOrders_SendTradeExecuted()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var anna = await CreateLoggedInClientAsync(factory, "anna");
+    var bob = await CreateLoggedInClientAsync(factory, "bob");
+    await using var listener = Connect(factory);
+    var trades = new List<JsonElement>();
+    var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    listener.On<JsonElement>("TradeExecuted", trade =>
+    {
+      lock (trades)
+      {
+        trades.Add(trade);
+      }
+      received.TrySetResult();
+    });
+    await listener.StartAsync();
+
+    await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 100.50m, quantity = 3m });
+    await PlaceOrderAsync(anna, new { side = "Buy", type = "Limit", price = 101.00m, quantity = 3m });
+
+    await received.Task.WaitAsync(Timeout);
+    await Task.Delay(200);
+    var trade = Assert.Single(trades);
+    Assert.Equal(100.50m, trade.GetProperty("price").GetDecimal());
+    Assert.Equal(3m, trade.GetProperty("quantity").GetDecimal());
+    Assert.Equal("Buy", trade.GetProperty("side").GetString());
+  }
+
   private static HubConnection Connect(WebApplicationFactory<Program> factory, string? cookie = null)
   {
     return new HubConnectionBuilder()

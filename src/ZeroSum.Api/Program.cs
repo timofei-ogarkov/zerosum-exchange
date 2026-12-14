@@ -28,7 +28,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     };
 });
 builder.Services.AddAuthorization();
-builder.Services.AddSignalR();
+builder.Services.AddSignalR().AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<LiveUpdates>();
 builder.Services.AddDbContextFactory<ExchangeDbContext>((services, options) =>
     options.UseNpgsql(services.GetRequiredService<IConfiguration>().GetConnectionString("Exchange")));
@@ -227,6 +227,7 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
                     Quantity = trade.Quantity,
                     ExecutedAt = order.Timestamp
                 });
+                live.ToAll("TradeExecuted", new TradeView(trade.Price, trade.Quantity, order.OrderSide, order.Timestamp));
                 if (buy.Price!.Value > trade.Price)
                 {
                     ledger.Get(buy.TraderId).Release(Asset.Usd, (buy.Price.Value - trade.Price) * trade.Quantity);

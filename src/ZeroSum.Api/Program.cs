@@ -7,6 +7,7 @@ builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.C
 var app = builder.Build();
 var processor = new OrderBookProcessor(new BitmapOrderBook());
 var ledger = new Ledger();
+var orders = new Dictionary<long, Order>();
 long nextId = 1;
 
 app.MapGet("/book", async () => await processor.ExecuteAsync(book => new {bestBid = book.BestBid(), bestAsk = book.BestAsk()}));
@@ -18,9 +19,9 @@ app.MapPost("/orders", async (OrderRequest request) =>
         {
             if (!ledger.Contains(request.TraderId))
             {
-                var account = ledger.Open(request.TraderId);
-                account.Deposit(Asset.Usd, 10000m);
-                account.Deposit(Asset.Gold, 10m);
+                var newAccount = ledger.Open(request.TraderId);
+                newAccount.Deposit(Asset.Usd, 10000m);
+                newAccount.Deposit(Asset.Gold, 10m);
             }
             var order = new Order
             {
@@ -32,12 +33,39 @@ app.MapPost("/orders", async (OrderRequest request) =>
                 Quantity = request.Quantity,
                 Timestamp = DateTimeOffset.UtcNow
             };
-            var trades = book.Add(order);
+            if (order.Type == OrderType.Market && order.OrderSide == Side.Buy)
+            {
+                throw new ArgumentException("Market buy is not supported yet");
+            }
+            if (order.Type == OrderType.Limit && order.Price is null)
+            {
+                throw new ArgumentException("Limit orders must have a price");
+            }
+            var asset = order.OrderSide == Side.Buy ? Asset.Usd : Asset.Gold;
+            var amount = order.OrderSide == Side.Buy ? order.Price!.Value * order.Quantity : order.Quantity;
+            var account = ledger.Get(request.TraderId);
+            account.Reserve(asset, amount);
+            orders[order.Id] = order;
+            List<Trade> trades;
+            try
+            {
+                trades = book.Add(order);
+            }
+            catch (ArgumentException)
+            {
+                account.Release(asset, amount);
+                orders.Remove(order.Id);
+                throw;
+            }
             return new { orderId = order.Id, trades };
         });
         return Results.Ok(result);
     }
     catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+    catch (InvalidOperationException ex)
     {
         return Results.BadRequest(new { error = ex.Message });
     }

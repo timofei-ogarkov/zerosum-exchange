@@ -124,4 +124,47 @@ public class BookEndpointTests
     var body = await response.Content.ReadFromJsonAsync<JsonElement>();
     Assert.Equal(10000m, body.GetProperty("usdAvailable").GetDecimal());
   }
+
+  [Fact]
+  public async Task PostOrder_BuyMoreThanBalance_ReturnsBadRequest()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Buy", type = "Limit", price = 200.00m, quantity = 100m });
+
+    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+  }
+
+  [Fact]
+  public async Task PostOrder_LimitSell_ReservesGold()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
+
+    var account = await GetAccountAsync(client, "anna");
+    Assert.Equal(5m, account.GetProperty("goldAvailable").GetDecimal());
+    Assert.Equal(5m, account.GetProperty("goldReserved").GetDecimal());
+  }
+
+  [Fact]
+  public async Task PostOrder_PriceOffTick_KeepsBalanceUntouched()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Buy", type = "Limit", price = 100.005m, quantity = 5m });
+
+    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    var account = await GetAccountAsync(client, "anna");
+    Assert.Equal(0m, account.GetProperty("usdReserved").GetDecimal());
+    Assert.Equal(10000m, account.GetProperty("usdAvailable").GetDecimal());
+  }
+
+  private static async Task<JsonElement> GetAccountAsync(HttpClient client, string traderId)
+  {
+    return await client.GetFromJsonAsync<JsonElement>($"/accounts/{traderId}");
+  }
 }

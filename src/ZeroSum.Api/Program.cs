@@ -26,7 +26,17 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return Task.CompletedTask;
     };
+    options.Events.OnValidatePrincipal = context =>
+    {
+        var userName = context.Principal?.Identity?.Name;
+        if (userName is not null && context.HttpContext.RequestServices.GetRequiredService<DeletedUsers>().Contains(userName))
+        {
+            context.RejectPrincipal();
+        }
+        return Task.CompletedTask;
+    };
 });
+builder.Services.AddSingleton<DeletedUsers>();
 builder.Services.AddAuthorization();
 builder.Services.AddSignalR().AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<LiveUpdates>();
@@ -45,6 +55,7 @@ using (var db = dbFactory.CreateDbContext())
 app.MapHub<MarketHub>("/hubs/market");
 
 var live = app.Services.GetRequiredService<LiveUpdates>();
+var deletedUsers = app.Services.GetRequiredService<DeletedUsers>();
 var processor = new OrderBookProcessor(new BitmapOrderBook());
 var ledger = new Ledger();
 var orders = new Dictionary<long, Order>();
@@ -404,6 +415,7 @@ app.MapDelete("/me", async (ClaimsPrincipal user) =>
         account.PasswordHash = null;
         return true;
     });
+    deletedUsers.Add(userName);
     return Results.SignOut();
 }).RequireAuthorization();
 
@@ -442,6 +454,10 @@ await processor.ExecuteAsync(book =>
         orders[order.Id] = order;
     }
     nextId = (db.Orders.Max(o => (long?)o.Id) ?? 0) + 1;
+    foreach (var userName in db.Users.Where(u => u.IsDeleted).Select(u => u.UserName).ToList())
+    {
+        deletedUsers.Add(userName);
+    }
     foreach (var trade in db.Trades.OrderBy(t => t.Id).Select(t => new { t.Price, t.Quantity, t.ExecutedAt }).ToList())
     {
         candles.Add(trade.Price, trade.Quantity, trade.ExecutedAt);

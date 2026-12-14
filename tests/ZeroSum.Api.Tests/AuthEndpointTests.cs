@@ -151,4 +151,19 @@ public class AuthEndpointTests
 
     Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
   }
+
+  [Fact]
+  public async Task DeleteMe_OtherSessionStopsWorking()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var laptop = await CreateLoggedInClientAsync(factory, "anna");
+    var phone = await LogInClientAsync(factory, "anna");
+
+    await laptop.DeleteAsync("/me");
+    var me = await phone.GetAsync("/me");
+    var order = await phone.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 101.00m, quantity = 1m });
+
+    Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
+    Assert.Equal(HttpStatusCode.Unauthorized, order.StatusCode);
+  }
 }

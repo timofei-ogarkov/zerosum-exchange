@@ -57,6 +57,29 @@ app.MapPost("/orders", async (OrderRequest request) =>
                 orders.Remove(order.Id);
                 throw;
             }
+            foreach (var trade in trades)
+            {
+                var buy = orders[trade.BuyOrderId];
+                var sell = orders[trade.SellOrderId];
+                ledger.Settle(buy.TraderId, sell.TraderId, trade);
+                if (buy.Price!.Value > trade.Price)
+                {
+                    ledger.Get(buy.TraderId).Release(Asset.Usd, (buy.Price.Value - trade.Price) * trade.Quantity);
+                }
+                if (buy.IsFilled)
+                {
+                    orders.Remove(buy.Id);
+                }
+                if (sell.IsFilled)
+                {
+                    orders.Remove(sell.Id);
+                }
+            }
+            if (order.Type == OrderType.Market && order.RemainingQuantity > 0)
+            {
+                account.Release(Asset.Gold, order.RemainingQuantity);
+                orders.Remove(order.Id);
+            }
             return new { orderId = order.Id, trades };
         });
         return Results.Ok(result);

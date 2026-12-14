@@ -163,6 +163,53 @@ public class BookEndpointTests
     Assert.Equal(10000m, account.GetProperty("usdAvailable").GetDecimal());
   }
 
+  [Fact]
+  public async Task PostOrder_CrossingOrders_MovesUsdAndGold()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    await client.PostAsJsonAsync("/orders", new { traderId = "bob", side = "Sell", type = "Limit", price = 100.50m, quantity = 3m });
+    await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Buy", type = "Limit", price = 100.50m, quantity = 3m });
+
+    var anna = await GetAccountAsync(client, "anna");
+    Assert.Equal(9698.50m, anna.GetProperty("usdAvailable").GetDecimal());
+    Assert.Equal(0m, anna.GetProperty("usdReserved").GetDecimal());
+    Assert.Equal(13m, anna.GetProperty("goldAvailable").GetDecimal());
+    var bob = await GetAccountAsync(client, "bob");
+    Assert.Equal(10301.50m, bob.GetProperty("usdAvailable").GetDecimal());
+    Assert.Equal(7m, bob.GetProperty("goldAvailable").GetDecimal());
+    Assert.Equal(0m, bob.GetProperty("goldReserved").GetDecimal());
+  }
+
+  [Fact]
+  public async Task PostOrder_BuyAboveBestAsk_ReturnsPriceDifference()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    await client.PostAsJsonAsync("/orders", new { traderId = "bob", side = "Sell", type = "Limit", price = 100.00m, quantity = 3m });
+    await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Buy", type = "Limit", price = 101.00m, quantity = 3m });
+
+    var anna = await GetAccountAsync(client, "anna");
+    Assert.Equal(9700m, anna.GetProperty("usdAvailable").GetDecimal());
+    Assert.Equal(0m, anna.GetProperty("usdReserved").GetDecimal());
+  }
+
+  [Fact]
+  public async Task PostOrder_MarketSellWithNoBuyers_ReturnsGold()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Sell", type = "Market", quantity = 2m });
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    var anna = await GetAccountAsync(client, "anna");
+    Assert.Equal(10m, anna.GetProperty("goldAvailable").GetDecimal());
+    Assert.Equal(0m, anna.GetProperty("goldReserved").GetDecimal());
+  }
+
   private static async Task<JsonElement> GetAccountAsync(HttpClient client, string traderId)
   {
     return await client.GetFromJsonAsync<JsonElement>($"/accounts/{traderId}");

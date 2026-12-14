@@ -254,4 +254,19 @@ public class BookEndpointTests
     Assert.Equal(0m, me.GetProperty("usdReserved").GetDecimal());
     Assert.Equal(9800m, me.GetProperty("usdAvailable").GetDecimal());
   }
+
+  [Fact]
+  public async Task DeleteOrder_SomeoneElses_ReturnsForbidden()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var anna = await CreateLoggedInClientAsync(factory, "anna");
+    var bob = await CreateLoggedInClientAsync(factory, "bob");
+
+    long orderId = await PlaceOrderAsync(anna, new { side = "Sell", type = "Limit", price = 101.00m, quantity = 2m });
+    var response = await bob.DeleteAsync($"/orders/{orderId}");
+
+    Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    var book = await anna.GetStringAsync("/book");
+    Assert.Contains("\"bestAsk\":101.00", book);
+  }
 }

@@ -193,17 +193,22 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
     }
 }).RequireAuthorization();
 
-app.MapDelete("/orders/{id}", async (long id) =>
+app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
 {
-    var cancelled = await processor.ExecuteAsync(book =>
+    var traderId = user.Identity!.Name!;
+    var outcome = await processor.ExecuteAsync(book =>
     {
         if (!orders.TryGetValue(id, out var order))
         {
-            return false;
+            return CancelOutcome.NotFound;
+        }
+        if (order.TraderId != traderId)
+        {
+            return CancelOutcome.Forbidden;
         }
         if (!book.Cancel(id))
         {
-            return false;
+            return CancelOutcome.NotFound;
         }
         var account = ledger.Get(order.TraderId);
         if (order.OrderSide == Side.Buy)
@@ -215,13 +220,14 @@ app.MapDelete("/orders/{id}", async (long id) =>
             account.Release(Asset.Gold, order.RemainingQuantity);
         }
         orders.Remove(id);
-        return true;
+        return CancelOutcome.Cancelled;
     });
-    if (cancelled)
+    return outcome switch
     {
-        return Results.Ok();
-    }
-    return Results.NotFound();
+        CancelOutcome.Cancelled => Results.Ok(),
+        CancelOutcome.Forbidden => Results.Forbid(),
+        _ => Results.NotFound()
+    };
 }).RequireAuthorization();
 
 app.MapGet("/me", async (ClaimsPrincipal user) =>
@@ -251,4 +257,11 @@ static ClaimsPrincipal CreatePrincipal(string userName)
 
 public partial class Program
 {
+}
+
+enum CancelOutcome
+{
+    Cancelled,
+    NotFound,
+    Forbidden
 }

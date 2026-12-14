@@ -314,6 +314,45 @@ public class BookEndpointTests
     Assert.All(sums.Values, sum => Assert.Equal(0m, sum));
   }
 
+  [Fact]
+  public async Task PostOrder_Crossing_SavesOrdersTradesAndEntries()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var anna = await CreateLoggedInClientAsync(factory, "anna");
+    var bob = await CreateLoggedInClientAsync(factory, "bob");
+
+    long sellId = await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 100.50m, quantity = 3m });
+    long buyId = await PlaceOrderAsync(anna, new { side = "Buy", type = "Limit", price = 100.50m, quantity = 3m });
+
+    await using var connection = new NpgsqlConnection(factory.ConnectionString);
+    await connection.OpenAsync();
+    await using var orders = new NpgsqlCommand("SELECT id, status, filled FROM orders ORDER BY id", connection);
+    var rows = new List<(long Id, string Status, decimal Filled)>();
+    await using (var reader = await orders.ExecuteReaderAsync())
+    {
+      while (await reader.ReadAsync())
+      {
+        rows.Add((reader.GetInt64(0), reader.GetString(1), reader.GetDecimal(2)));
+      }
+    }
+    Assert.Equal(new[] { (sellId, "Filled", 3m), (buyId, "Filled", 3m) }, rows);
+    await using var trades = new NpgsqlCommand("SELECT COUNT(*) FROM trades WHERE buyer_id = 'anna' AND seller_id = 'bob' AND price = 100.50 AND quantity = 3", connection);
+    Assert.Equal(1L, await trades.ExecuteScalarAsync());
+    var sums = await SumEntriesByAssetAsync(factory.ConnectionString);
+    Assert.All(sums.Values, sum => Assert.Equal(0m, sum));
+  }
+
+  [Fact]
+  public async Task PostOrder_QuantityFinerThanStep_ReturnsBadRequest()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var client = await CreateLoggedInClientAsync(factory, "anna");
+
+    var response = await client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 100.50m, quantity = 0.00001m });
+
+    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+  }
+
   private static async Task<Dictionary<string, decimal>> SumEntriesByAssetAsync(string connectionString)
   {
     await using var connection = new NpgsqlConnection(connectionString);

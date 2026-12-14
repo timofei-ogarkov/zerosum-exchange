@@ -183,6 +183,10 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
             {
                 throw new ArgumentException("Limit orders must have a price");
             }
+            if (order.Quantity % QuantityStep != 0)
+            {
+                throw new ArgumentException($"Quantity must be a multiple of {QuantityStep}");
+            }
             var asset = order.OrderSide == Side.Buy ? Asset.Usd : Asset.Gold;
             var amount = order.OrderSide == Side.Buy ? order.Price!.Value * order.Quantity : order.Quantity;
             var account = ledger.Get(traderId);
@@ -199,11 +203,24 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
                 orders.Remove(order.Id);
                 throw;
             }
+            var touched = new Dictionary<long, Order>();
             foreach (var trade in trades)
             {
                 var buy = orders[trade.BuyOrderId];
                 var sell = orders[trade.SellOrderId];
+                touched[buy.Id] = buy;
+                touched[sell.Id] = sell;
                 ledger.Settle(buy.TraderId, sell.TraderId, trade);
+                db.Trades.Add(new TradeRow
+                {
+                    BuyOrderId = buy.Id,
+                    SellOrderId = sell.Id,
+                    BuyerId = buy.TraderId,
+                    SellerId = sell.TraderId,
+                    Price = trade.Price,
+                    Quantity = trade.Quantity,
+                    ExecutedAt = order.Timestamp
+                });
                 if (buy.Price!.Value > trade.Price)
                 {
                     ledger.Get(buy.TraderId).Release(Asset.Usd, (buy.Price.Value - trade.Price) * trade.Quantity);
@@ -217,10 +234,18 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
                     orders.Remove(sell.Id);
                 }
             }
+            var status = order.IsFilled ? OrderStatus.Filled : OrderStatus.Open;
             if (order.Type == OrderType.Market && order.RemainingQuantity > 0)
             {
                 account.Release(Asset.Gold, order.RemainingQuantity);
                 orders.Remove(order.Id);
+                status = OrderStatus.Cancelled;
+            }
+            db.Orders.Add(OrderRow.From(order, status));
+            touched.Remove(order.Id);
+            foreach (var resting in touched.Values)
+            {
+                SaveOrderState(db, resting, resting.IsFilled ? OrderStatus.Filled : OrderStatus.Open);
             }
             return new { orderId = order.Id, trades };
         });
@@ -249,7 +274,7 @@ app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
         {
             return CancelOutcome.Forbidden;
         }
-        if (!CancelOrder(book, order))
+        if (!CancelOrder(book, db, order))
         {
             return CancelOutcome.NotFound;
         }
@@ -263,7 +288,7 @@ app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
     };
 }).RequireAuthorization();
 
-bool CancelOrder(IOrderBook book, Order order)
+bool CancelOrder(IOrderBook book, ExchangeDbContext db, Order order)
 {
     if (!book.Cancel(order.Id))
     {
@@ -279,7 +304,18 @@ bool CancelOrder(IOrderBook book, Order order)
         account.Release(Asset.Gold, order.RemainingQuantity);
     }
     orders.Remove(order.Id);
+    SaveOrderState(db, order, OrderStatus.Cancelled);
     return true;
+}
+
+void SaveOrderState(ExchangeDbContext db, Order order, OrderStatus status)
+{
+    var row = new OrderRow { Id = order.Id, TraderId = order.TraderId };
+    db.Orders.Attach(row);
+    row.Filled = order.FilledQuantity;
+    row.Status = status;
+    db.Entry(row).Property(r => r.Filled).IsModified = true;
+    db.Entry(row).Property(r => r.Status).IsModified = true;
 }
 
 app.MapGet("/orders/mine", async (ClaimsPrincipal user) =>
@@ -335,7 +371,7 @@ app.MapDelete("/me", async (ClaimsPrincipal user) =>
     {
         foreach (var order in orders.Values.Where(o => o.TraderId == userName).ToList())
         {
-            CancelOrder(book, order);
+            CancelOrder(book, db, order);
         }
         var account = db.Users.Single(u => u.UserName == userName);
         account.IsDeleted = true;
@@ -356,6 +392,7 @@ static ClaimsPrincipal CreatePrincipal(string userName)
 
 public partial class Program
 {
+    public const decimal QuantityStep = 0.0001m;
 }
 
 enum CancelOutcome

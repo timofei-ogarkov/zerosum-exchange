@@ -13,6 +13,10 @@ public class Ledger
         _accounts[traderId] = account;
         return account;
     }
+    public bool Contains(string traderId)
+    {
+        return _accounts.ContainsKey(traderId);
+    }
     public Account Get(string traderId)
     {
         return _accounts[traderId];

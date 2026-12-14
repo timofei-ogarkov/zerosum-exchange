@@ -31,7 +31,7 @@ public class BookEndpointTests
     var factory = new WebApplicationFactory<Program>();
     var client = factory.CreateClient();
 
-    var response = await client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
 
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     var body = await client.GetStringAsync("/book");
@@ -43,7 +43,7 @@ public class BookEndpointTests
     var factory = new WebApplicationFactory<Program>();
     var client = factory.CreateClient();
 
-    var response = await client.PostAsJsonAsync("/orders", new { side = "Buy", type = "Limit", price = 100.005m, quantity = 5m });
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Buy", type = "Limit", price = 100.005m, quantity = 5m });
     Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
   }
   [Fact]
@@ -52,7 +52,7 @@ public class BookEndpointTests
     var factory = new WebApplicationFactory<Program>();
     var client = factory.CreateClient();
 
-    var response = await client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 101.50m, quantity = 10m });
+    var response = await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Sell", type = "Limit", price = 101.50m, quantity = 10m });
 
     var body = await response.Content.ReadFromJsonAsync<JsonElement>();
     long orderId = body.GetProperty("orderId").GetInt64();
@@ -84,7 +84,7 @@ public class BookEndpointTests
     var tasks = new List<Task<HttpResponseMessage>>();
     for(int i = 0; i < 1000; i++)
     {
-      var response = client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 100.00m, quantity = 10m });
+      var response = client.PostAsJsonAsync("/orders", new { traderId = $"trader{i}", side = "Sell", type = "Limit", price = 100.00m, quantity = 10m });
       tasks.Add(response);
     }
     var responses = await Task.WhenAll(tasks);
@@ -98,5 +98,30 @@ public class BookEndpointTests
       orderIds.Add(orderId);
     }
     Assert.Equal(1000, orderIds.Count);
+  }
+
+  [Fact]
+  public async Task GetAccount_UnknownTrader_ReturnsNotFound()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    var response = await client.GetAsync("/accounts/nobody");
+
+    Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+  }
+
+  [Fact]
+  public async Task PostOrder_FirstOrder_OpensAccountWithStartingBalance()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+
+    await client.PostAsJsonAsync("/orders", new { traderId = "anna", side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
+    var response = await client.GetAsync("/accounts/anna");
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal(10000m, body.GetProperty("usdAvailable").GetDecimal());
   }
 }

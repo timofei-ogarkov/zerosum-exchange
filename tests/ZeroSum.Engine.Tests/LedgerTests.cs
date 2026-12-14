@@ -36,6 +36,7 @@ public class LedgerTests
         var anna = ledger.Open("anna");
         anna.Deposit(Asset.Usd, 10000m);
         anna.Reserve(Asset.Usd, 301.50m);
+
         var bob = ledger.Open("bob");
         bob.Deposit(Asset.Gold, 10m);
         bob.Reserve(Asset.Gold, 3m);
@@ -84,5 +85,12 @@ public class LedgerTests
         Assert.Throws<InvalidOperationException>(() => ledger.Settle("anna", "bob", trade));
         Assert.Equal(301.50m, anna.Reserved(Asset.Usd));
     }
-
+    [Fact]
+    public void Contains_ReturnsTrueOnlyForOpenedTraders()
+    {
+        var ledger = new Ledger();
+        ledger.Open("anna");
+        Assert.True(ledger.Contains("anna"));
+        Assert.False(ledger.Contains("bob"));
+    }
 }

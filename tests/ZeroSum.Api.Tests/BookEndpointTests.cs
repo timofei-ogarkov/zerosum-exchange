@@ -1,17 +1,24 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.AspNetCore.Mvc.Testing;
 using static ZeroSum.Api.Tests.TestClients;
 
 namespace ZeroSum.Api.Tests;
 
+[Collection("Database")]
 public class BookEndpointTests
 {
+  private readonly PostgresFixture _db;
+
+  public BookEndpointTests(PostgresFixture db)
+  {
+    _db = db;
+  }
+
   [Fact]
   public async Task GetBook_EmptyBook_ReturnsNullBestPrices()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
 
     var response = await client.GetAsync("/book");
@@ -25,7 +32,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_LimitSell_ShowsUpAsBestAsk()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var response = await client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
@@ -38,7 +45,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_PriceOffTick_ReturnsBadRequest()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var response = await client.PostAsJsonAsync("/orders", new { side = "Buy", type = "Limit", price = 100.005m, quantity = 5m });
@@ -48,7 +55,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_NotLoggedIn_ReturnsUnauthorized()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
 
     var response = await client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
@@ -59,7 +66,7 @@ public class BookEndpointTests
   [Fact]
   public async Task DeleteOrder_ExistingOrder_ReturnsOkAndRemovesFromBook()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     long orderId = await PlaceOrderAsync(client, new { side = "Sell", type = "Limit", price = 101.50m, quantity = 10m });
@@ -74,7 +81,7 @@ public class BookEndpointTests
   [Fact]
   public async Task DeleteOrder_UnknownId_ReturnsNotFound()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var response = await client.DeleteAsync("/orders/999");
@@ -85,7 +92,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_ThousandParallelOrders_AllGetUniqueIds()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var registrations = new List<Task<HttpClient>>();
     for (int i = 0; i < 1000; i++)
     {
@@ -115,7 +122,7 @@ public class BookEndpointTests
   [Fact]
   public async Task GetMe_NotLoggedIn_ReturnsUnauthorized()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
 
     var response = await client.GetAsync("/me");
@@ -126,7 +133,7 @@ public class BookEndpointTests
   [Fact]
   public async Task GetMe_AfterRegister_ShowsStartingBalance()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var me = await GetMeAsync(client);
@@ -141,7 +148,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_BuyMoreThanBalance_ReturnsBadRequest()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var response = await client.PostAsJsonAsync("/orders", new { side = "Buy", type = "Limit", price = 200.00m, quantity = 100m });
@@ -152,7 +159,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_LimitSell_ReservesGold()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     await PlaceOrderAsync(client, new { side = "Sell", type = "Limit", price = 100.50m, quantity = 5m });
@@ -165,7 +172,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_PriceOffTick_KeepsBalanceUntouched()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var response = await client.PostAsJsonAsync("/orders", new { side = "Buy", type = "Limit", price = 100.005m, quantity = 5m });
@@ -179,7 +186,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_CrossingOrders_MovesUsdAndGold()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var anna = await CreateLoggedInClientAsync(factory, "anna");
     var bob = await CreateLoggedInClientAsync(factory, "bob");
 
@@ -199,7 +206,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_BuyAboveBestAsk_ReturnsPriceDifference()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var anna = await CreateLoggedInClientAsync(factory, "anna");
     var bob = await CreateLoggedInClientAsync(factory, "bob");
 
@@ -214,7 +221,7 @@ public class BookEndpointTests
   [Fact]
   public async Task PostOrder_MarketSellWithNoBuyers_ReturnsGold()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var response = await client.PostAsJsonAsync("/orders", new { side = "Sell", type = "Market", quantity = 2m });
@@ -228,7 +235,7 @@ public class BookEndpointTests
   [Fact]
   public async Task DeleteOrder_ReleasesReserve()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     long orderId = await PlaceOrderAsync(client, new { side = "Buy", type = "Limit", price = 99.00m, quantity = 2m });
@@ -242,7 +249,7 @@ public class BookEndpointTests
   [Fact]
   public async Task DeleteOrder_PartlyFilled_ReleasesOnlyRemainder()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var anna = await CreateLoggedInClientAsync(factory, "anna");
     var bob = await CreateLoggedInClientAsync(factory, "bob");
 
@@ -258,7 +265,7 @@ public class BookEndpointTests
   [Fact]
   public async Task DeleteOrder_SomeoneElses_ReturnsForbidden()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var anna = await CreateLoggedInClientAsync(factory, "anna");
     var bob = await CreateLoggedInClientAsync(factory, "bob");
 
@@ -273,7 +280,7 @@ public class BookEndpointTests
   [Fact]
   public async Task GetMyOrders_AfterOneCancel_ReturnsOne()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var anna = await CreateLoggedInClientAsync(factory, "anna");
     var bob = await CreateLoggedInClientAsync(factory, "bob");
 

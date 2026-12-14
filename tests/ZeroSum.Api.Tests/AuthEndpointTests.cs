@@ -1,17 +1,24 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.AspNetCore.Mvc.Testing;
 using static ZeroSum.Api.Tests.TestClients;
 
 namespace ZeroSum.Api.Tests;
 
+[Collection("Database")]
 public class AuthEndpointTests
 {
+  private readonly PostgresFixture _db;
+
+  public AuthEndpointTests(PostgresFixture db)
+  {
+    _db = db;
+  }
+
   [Fact]
   public async Task Register_NewUser_ReturnsCreated()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
 
     var response = await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
@@ -22,7 +29,7 @@ public class AuthEndpointTests
   [Fact]
   public async Task Register_TakenUserName_ReturnsConflict()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
 
     await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
@@ -34,7 +41,7 @@ public class AuthEndpointTests
   [Fact]
   public async Task Register_ShortPassword_ReturnsBadRequest()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
 
     var response = await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "short" });
@@ -45,7 +52,7 @@ public class AuthEndpointTests
   [Fact]
   public async Task Login_RightPassword_ReturnsOk()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
     await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
     await client.PostAsync("/auth/logout", null);
@@ -59,7 +66,7 @@ public class AuthEndpointTests
   [Fact]
   public async Task Login_WrongPassword_ReturnsUnauthorized()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
     await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
     await client.PostAsync("/auth/logout", null);
@@ -74,7 +81,7 @@ public class AuthEndpointTests
   [Fact]
   public async Task Login_ByEmail_ReturnsOk()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = factory.CreateClient();
     await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
 
@@ -86,7 +93,7 @@ public class AuthEndpointTests
   [Fact]
   public async Task ChangePassword_OldPasswordStopsWorking()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
 
     var wrongOld = await client.PostAsJsonAsync("/me/password", new { oldPassword = "nope12345", newPassword = "newsecret1" });
@@ -103,7 +110,7 @@ public class AuthEndpointTests
   [Fact]
   public async Task DeleteMe_CannotLogInAgain()
   {
-    var factory = new WebApplicationFactory<Program>();
+    using var factory = new ExchangeFactory(_db.NewDatabase());
     var client = await CreateLoggedInClientAsync(factory, "anna");
     await PlaceOrderAsync(client, new { side = "Sell", type = "Limit", price = 101.00m, quantity = 2m });
 

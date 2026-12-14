@@ -33,6 +33,12 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
 
+var dbFactory = app.Services.GetRequiredService<IDbContextFactory<ExchangeDbContext>>();
+using (var db = dbFactory.CreateDbContext())
+{
+    db.Database.Migrate();
+}
+
 var processor = new OrderBookProcessor(new BitmapOrderBook());
 var ledger = new Ledger();
 var orders = new Dictionary<long, Order>();

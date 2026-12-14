@@ -205,7 +205,7 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
                 Type = request.Type,
                 Price = request.Price,
                 Quantity = request.Quantity,
-                Timestamp = DateTimeOffset.UtcNow
+                Timestamp = MicrosecondClock.UtcNow()
             };
             if (order.Type == OrderType.Market && order.OrderSide == Side.Buy)
             {

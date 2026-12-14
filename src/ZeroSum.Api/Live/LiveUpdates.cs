@@ -22,6 +22,11 @@ public class LiveUpdates
         _queue.Writer.TryWrite(hub => hub.Clients.All.SendAsync(method, payload));
     }
 
+    public void ToUser(string userName, string method, object payload)
+    {
+        _queue.Writer.TryWrite(hub => hub.Clients.User(userName).SendAsync(method, payload));
+    }
+
     private async Task SendQueuedAsync()
     {
         await foreach (var send in _queue.Reader.ReadAllAsync())

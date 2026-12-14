@@ -255,6 +255,15 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
                 SaveOrderState(db, resting, resting.IsFilled ? OrderStatus.Filled : OrderStatus.Open);
             }
             live.ToAll("BookUpdated", BookView.From(book));
+            live.ToUser(traderId, "OrderChanged", OrderView.From(order, status));
+            foreach (var resting in touched.Values)
+            {
+                live.ToUser(resting.TraderId, "OrderChanged", OrderView.From(resting, resting.IsFilled ? OrderStatus.Filled : OrderStatus.Open));
+            }
+            foreach (var changed in touched.Values.Select(o => o.TraderId).Append(traderId).Distinct())
+            {
+                live.ToUser(changed, "BalanceChanged", BalanceView.From(ledger.Get(changed)));
+            }
             return new { orderId = order.Id, trades };
         });
         return Results.Ok(result);
@@ -287,6 +296,8 @@ app.MapDelete("/orders/{id}", async (long id, ClaimsPrincipal user) =>
             return CancelOutcome.NotFound;
         }
         live.ToAll("BookUpdated", BookView.From(book));
+        live.ToUser(traderId, "OrderChanged", OrderView.From(order, OrderStatus.Cancelled));
+        live.ToUser(traderId, "BalanceChanged", BalanceView.From(ledger.Get(traderId)));
         return CancelOutcome.Cancelled;
     });
     return outcome switch
@@ -342,14 +353,14 @@ app.MapGet("/me", async (ClaimsPrincipal user) =>
     var traderId = user.Identity!.Name!;
     return await processor.ExecuteAsync(book =>
     {
-        var account = ledger.Get(traderId);
+        var balance = BalanceView.From(ledger.Get(traderId));
         return new
         {
             userName = traderId,
-            usdAvailable = account.Available(Asset.Usd),
-            usdReserved = account.Reserved(Asset.Usd),
-            goldAvailable = account.Available(Asset.Gold),
-            goldReserved = account.Reserved(Asset.Gold)
+            balance.UsdAvailable,
+            balance.UsdReserved,
+            balance.GoldAvailable,
+            balance.GoldReserved
         };
     });
 }).RequireAuthorization();
@@ -434,7 +445,7 @@ app.Run();
 
 static ClaimsPrincipal CreatePrincipal(string userName)
 {
-    var claims = new[] { new Claim(ClaimTypes.Name, userName) };
+    var claims = new[] { new Claim(ClaimTypes.Name, userName), new Claim(ClaimTypes.NameIdentifier, userName) };
     return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
 }
 

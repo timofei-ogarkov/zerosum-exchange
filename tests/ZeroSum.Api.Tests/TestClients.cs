@@ -34,4 +34,13 @@ public static class TestClients
     response.EnsureSuccessStatusCode();
     return client;
   }
+
+  public static async Task<(HttpClient Client, string Cookie)> RegisterWithCookieAsync(WebApplicationFactory<Program> factory, string userName)
+  {
+    var client = factory.CreateClient();
+    var response = await client.PostAsJsonAsync("/auth/register", new { userName, email = $"{userName}@example.com", password = "secret123" });
+    response.EnsureSuccessStatusCode();
+    var setCookie = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("zerosum.auth="));
+    return (client, setCookie.Split(';')[0]);
+  }
 }

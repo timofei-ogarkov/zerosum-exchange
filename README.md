@@ -29,20 +29,28 @@ No real money, no crypto. It is a training ground and an engineering showcase.
 
   The bitmap book is 3.3x faster on matching because each `Add` costs integer arithmetic and three bit instructions instead of `decimal` comparisons down a tree; spreading prices across summary words costs about 1 ns per order. The cancel scenario took 2,400 µs on both books while levels were `Queue<Order>` and every cancel rebuilt the queue; with linked lists it is 22x cheaper, and most of the remaining time is the 1,000 inserts. With many orders on a single price level the matching scenarios converge, since both books then walk the same list. Run it yourself: `dotnet run -c Release --project bench/ZeroSum.Benchmarks`.
 - `OrderBookProcessor`: all work on a book goes through one `Channel<Action>` and runs on a single reader thread, so the book itself stays single-threaded and needs no locks. `ExecuteAsync` puts the work in the queue and returns a task that completes with the result, or with the exception the book threw.
-- HTTP API (ASP.NET Core Minimal API) on top of one `BitmapOrderBook`:
+- HTTP API (ASP.NET Core Minimal API) on top of one `BitmapOrderBook`. Routes marked 🔒 need the login cookie and answer `401` without it:
 
   | Method | Route | Result |
   |---|---|---|
-  | `GET` | `/book` | best bid and best ask |
-  | `POST` | `/orders` | `{ orderId, trades }`; `400` with the error message for an invalid order |
-  | `DELETE` | `/orders/{id}` | `200` if the order was cancelled, `404` if there is no such resting order |
-  | `GET` | `/accounts/{traderId}` | `{ usdAvailable, usdReserved, goldAvailable, goldReserved }`; `404` for an unknown trader |
+  | `POST` | `/auth/register` | `{ userName, email, password }` → `201` and the login cookie; `400` for an invalid name, email or password, `409` if the name or email is taken |
+  | `POST` | `/auth/login` | `{ userName, password }` (the name or the email) → `200` and the cookie; `401` for a wrong name or password, the same answer in both cases |
+  | `POST` | `/auth/logout` | clears the cookie |
+  | `GET` | `/book` | best bid and best ask, open to everyone |
+  | `POST` | `/orders` 🔒 | `{ side, type, price, quantity }` → `{ orderId, trades }`; `400` with the error message for an invalid order or a short balance |
+  | `DELETE` | `/orders/{id}` 🔒 | `200` if the order was cancelled, `403` if it belongs to someone else, `404` if there is no such resting order |
+  | `GET` | `/orders/mine` 🔒 | my open orders: id, side, type, price, quantity, remaining quantity, time |
+  | `GET` | `/me` 🔒 | `{ userName, usdAvailable, usdReserved, goldAvailable, goldReserved }` |
+  | `POST` | `/me/password` 🔒 | `{ oldPassword, newPassword }`; `401` if the old password is wrong |
+  | `DELETE` | `/me` 🔒 | cancels my orders, returns their reserves, closes the account and logs out |
 
-  The request body carries the trader, side, type, price and quantity. The server sets the id and the timestamp, so a client cannot claim an earlier place in the queue.
-- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 16 API tests, 89 in total.
-- Accounts, reserves and settlement. `Account` keeps an *available* and a *reserved* balance per asset (USD and GOLD); `Ledger` holds one account per trader. A trader's first order opens an account with 10,000 USD and 10 GOLD. Every order reserves its funds before it reaches the book: a buy of 3 GOLD at 100.50 moves 301.50 USD to *reserved*, a sell of 5 GOLD moves 5 GOLD. If the balance is short, the order is rejected with `400` and the book never sees it, so two orders of 150 USD on a 200 USD balance cannot both pass. Each trade is settled with double entry (`Ledger.Settle`): the buyer's reserved USD goes to the seller, the seller's reserved GOLD goes to the buyer, and the total of each asset stays the same. A buy that fills below its limit gets the difference back; the unfilled part of a market sell is returned; a cancel returns the reserve of the remaining quantity. All of this runs inside the same queue as the book, so balances are never touched from two threads.
+  The server sets the order id and the timestamp, so a client cannot claim an earlier place in the queue. The trader is never part of the request body: it is the name in the login cookie, so nobody can spend someone else's money by typing their name.
+- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 28 API tests, 101 in total.
+- Accounts, reserves and settlement. `Account` keeps an *available* and a *reserved* balance per asset (USD and GOLD); `Ledger` holds one account per trader. Signing up opens an account with 10,000 USD and 10 GOLD. Every order reserves its funds before it reaches the book: a buy of 3 GOLD at 100.50 moves 301.50 USD to *reserved*, a sell of 5 GOLD moves 5 GOLD. If the balance is short, the order is rejected with `400` and the book never sees it, so two orders of 150 USD on a 200 USD balance cannot both pass. Each trade is settled with double entry (`Ledger.Settle`): the buyer's reserved USD goes to the seller, the seller's reserved GOLD goes to the buyer, and the total of each asset stays the same. A buy that fills below its limit gets the difference back; the unfilled part of a market sell is returned; a cancel returns the reserve of the remaining quantity. All of this runs inside the same queue as the book, so balances are never touched from two threads.
 - Market buys are rejected for now: how much USD they will spend is unknown until they fill.
-- **Next:** sign-up and log-in, then PostgreSQL as the journal, then live updates over SignalR.
+- Sign-up and log-in with ASP.NET Core cookie authentication. Passwords are stored only as `PasswordHasher` hashes (PBKDF2), and a wrong password and an unknown name get the same `401`, so the answer does not reveal who has an account. The cookie is `HttpOnly`: scripts on the page cannot read it. The site and the API will live on one domain, so a cookie is simpler and safer here than a JWT kept in the browser. A deleted account keeps its ledger history, because removing it would change the sum of balances; its email and password hash are erased and it can no longer log in.
+- Tests run on GitHub Actions on every push.
+- **Next:** PostgreSQL as the journal, then live updates over SignalR.
 
 The walkthrough below describes how the finished exchange will behave.
 
@@ -147,7 +155,7 @@ Browser (SvelteKit) / Bots
 | Layer | Technology |
 |---|---|
 | Engine | C#, .NET 10, System.Threading.Channels |
-| API | ASP.NET Core, JWT |
+| API | ASP.NET Core, cookie authentication |
 | Real-time | SignalR |
 | Database | PostgreSQL, EF Core |
 | Frontend | SvelteKit (Svelte 5), TypeScript, Lightweight Charts |
@@ -162,10 +170,25 @@ Browser (SvelteKit) / Bots
 - [x] Price-grid order book with bitmap search, benchmarked against `SortedDictionaryOrderBook`
 - [x] HTTP API: order book, placing and cancelling orders, one queue per book
 - [x] Accounts, fund reservation, double-entry settlement
+- [x] Sign-up and log-in with a cookie; orders only for logged-in users
+- [ ] PostgreSQL journal and recovery after a restart
+- [ ] Live updates over SignalR
 - [ ] Live UI: order book, trades, order form, balances
 - [ ] Bots and public demo
 - [ ] Race test, crash-recovery test, benchmarks
 - [ ] Candlestick chart and leaderboard
+
+## Accounts
+
+Users live in memory for now and move to PostgreSQL next. With `curl`, `-c cookies.txt` saves the login cookie and `-b cookies.txt` sends it back:
+
+```
+curl -c cookies.txt -X POST http://localhost:5068/auth/register -H "Content-Type: application/json" -d '{"userName":"anna","email":"anna@example.com","password":"secret123"}'
+curl -c cookies.txt -X POST http://localhost:5068/auth/login -H "Content-Type: application/json" -d '{"userName":"anna","password":"secret123"}'
+curl -b cookies.txt -X POST http://localhost:5068/orders -H "Content-Type: application/json" -d '{"side":"Buy","type":"Limit","price":100.50,"quantity":3}'
+curl -b cookies.txt http://localhost:5068/me
+curl -b cookies.txt http://localhost:5068/orders/mine
+```
 
 ## Getting started
 
@@ -179,10 +202,10 @@ Run the API and send an order:
 
 ```
 dotnet run --project src/ZeroSum.Api
-curl -X POST http://localhost:5068/orders -H "Content-Type: application/json" -d '{"traderId":"anna","side":"Sell","type":"Limit","price":100.50,"quantity":5}'
+curl -c cookies.txt -X POST http://localhost:5068/auth/register -H "Content-Type: application/json" -d '{"userName":"anna","email":"anna@example.com","password":"secret123"}'
+curl -b cookies.txt -X POST http://localhost:5068/orders -H "Content-Type: application/json" -d '{"side":"Sell","type":"Limit","price":100.50,"quantity":5}'
 curl http://localhost:5068/book
-curl http://localhost:5068/accounts/anna
-curl -X DELETE http://localhost:5068/orders/1
+curl -b cookies.txt -X DELETE http://localhost:5068/orders/1
 ```
 
 *Coming soon:* `docker compose up` will start the API, the frontend and the database.

@@ -19,7 +19,7 @@ No real money, no crypto. It is a training ground and an engineering showcase.
 - Input validation in `Add`: a duplicate order id, a non-positive quantity, a limit order without a price, a non-positive price or a price that is not on the 0.01 tick are all rejected before the book is touched.
 - `Trade`: buyer order, seller order, price and quantity. Every `Add` returns the trades it produced.
 - `BitmapOrderBook`: the same contract on a fixed price grid. A price becomes a cell index with one subtraction and one division (262,144 levels at a 0.01 tick, 0.00 to 2621.43; an order above the grid is rejected). Occupied levels live in a dictionary keyed by cell index. A three-level bitmap marks occupied cells: 4,096 `ulong` words, 64 summary words above them, one top word above those. The best bid or ask is three `TrailingZeroCount`/`LeadingZeroCount` calls, one per level, whatever the distance between occupied prices. Matching, market orders, `QuantityAt` and `Cancel` behave exactly as in the first book.
-- One test suite, two books: `OrderBookTests` is abstract and only its `CreateBook()` differs between the two subclasses, so every order book test runs against both implementations. 56 engine tests with xUnit, all green: order fills, best prices, matching in both directions, multi-level matching, partial fills, first-in-first-out at the same price, quantity per level, cancellation, input validation, market orders, the grid boundary, best prices across far-apart summary words, and the order book processor.
+- One test suite, two books: `OrderBookTests` is abstract and only its `CreateBook()` differs between the two subclasses, so every order book test runs against both implementations. 83 engine tests with xUnit, all green: order fills, best prices, matching in both directions, multi-level matching, partial fills, first-in-first-out at the same price, quantity per level, cancellation, input validation, market orders, the grid boundary, best prices across far-apart summary words, price levels, the order book processor, accounts, the ledger and candles.
 - Benchmark (BenchmarkDotNet, Apple M5, .NET 10, Release). Three scenarios. *Narrow* and *Wide*: 1,000 resting limit orders on 100 price levels per side, then 1,000 crossing orders that produce 1,000 trades; levels 0.01 apart inside one summary word, or 5.00 apart across about 25 summary words. *Cancel*: 1,000 orders on one price level, then 500 cancels from the middle of that level.
 
   | Order book | Narrow | Wide | Cancel |
@@ -36,7 +36,8 @@ No real money, no crypto. It is a training ground and an engineering showcase.
   | `POST` | `/auth/register` | `{ userName, email, password }` → `201` and the login cookie; `400` for an invalid name, email or password, `409` if the name or email is taken |
   | `POST` | `/auth/login` | `{ userName, password }` (the name or the email) → `200` and the cookie; `401` for a wrong name or password, the same answer in both cases |
   | `POST` | `/auth/logout` | clears the cookie |
-  | `GET` | `/book` | best bid and best ask, open to everyone |
+  | `GET` | `/book` | `{ bids, asks }`: up to 10 price levels per side, best first, each `{ price, quantity }`; open to everyone |
+  | `GET` | `/candles?minutes=60` | the last 60 one-minute candles `{ minute, open, high, low, close, volume }`; open to everyone |
   | `POST` | `/orders` 🔒 | `{ side, type, price, quantity }` → `{ orderId, trades }`; `400` with the error message for an invalid order or a short balance |
   | `DELETE` | `/orders/{id}` 🔒 | `200` if the order was cancelled, `403` if it belongs to someone else, `404` if there is no such resting order |
   | `GET` | `/orders/mine` 🔒 | my open orders: id, side, type, price, quantity, remaining quantity, time |
@@ -45,7 +46,7 @@ No real money, no crypto. It is a training ground and an engineering showcase.
   | `DELETE` | `/me` 🔒 | cancels my orders, returns their reserves, closes the account and logs out |
 
   The server sets the order id and the timestamp, so a client cannot claim an earlier place in the queue. The trader is never part of the request body: it is the name in the login cookie, so nobody can spend someone else's money by typing their name.
-- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 34 API tests, 110 in total.
+- The race the processor fixed. A test sends 1,000 orders at once. While the routes called the book directly from request threads, one run gave 997 unique order ids out of 1,000 (`nextId++` is a read and a write, and two threads read the same value), and another run returned `500` because two threads wrote to the same `Dictionary` at once. With every call going through `OrderBookProcessor`, the test passes on every run. API tests start the app in memory with `WebApplicationFactory` and send real HTTP requests: 42 API tests, 125 in total.
 - Accounts, reserves and settlement. `Account` keeps an *available* and a *reserved* balance per asset (USD and GOLD); `Ledger` holds one account per trader. Signing up opens an account with 10,000 USD and 10 GOLD. Every order reserves its funds before it reaches the book: a buy of 3 GOLD at 100.50 moves 301.50 USD to *reserved*, a sell of 5 GOLD moves 5 GOLD. If the balance is short, the order is rejected with `400` and the book never sees it, so two orders of 150 USD on a 200 USD balance cannot both pass. Each trade is settled with double entry (`Ledger.Settle`): the buyer's reserved USD goes to the seller, the seller's reserved GOLD goes to the buyer, and the total of each asset stays the same. A buy that fills below its limit gets the difference back; the unfilled part of a market sell is returned; a cancel returns the reserve of the remaining quantity. All of this runs inside the same queue as the book, so balances are never touched from two threads.
 - Market buys are rejected for now: how much USD they will spend is unknown until they fill.
 - Sign-up and log-in with ASP.NET Core cookie authentication. Passwords are stored only as `PasswordHasher` hashes (PBKDF2), and a wrong password and an unknown name get the same `401`, so the answer does not reveal who has an account. The cookie is `HttpOnly`: scripts on the page cannot read it. The site and the API will live on one domain, so a cookie is simpler and safer here than a JWT kept in the browser. A deleted account keeps its ledger history, because removing it would change the sum of balances; its email and password hash are erased and it can no longer log in.
@@ -59,7 +60,18 @@ No real money, no crypto. It is a training ground and an engineering showcase.
   On startup the API rebuilds the engine from the journal: balances are the sums of the entries per trader, asset and bucket; open orders are put back into the book in id order with their filled quantity, and they cannot cross because they did not cross before; the next order id continues from the largest saved one. A test restarts the server in the middle of trading and checks that the book, both traders' balances, their open orders and the next order id are the same as before.
 - Numbers are `decimal` in C# and `numeric` in PostgreSQL, never floating point: prices `numeric(18,2)`, GOLD quantities `numeric(18,4)` (quantities must be a multiple of 0.0001), ledger amounts `numeric(24,6)`, because a price with 2 decimals times a quantity with 4 has up to 6.
 - API tests run against a real PostgreSQL in a container (Testcontainers): one container for the whole run, a fresh database for every test.
-- **Next:** live updates over SignalR, then the website.
+- Live updates over SignalR. A client connects once to `/hubs/market` and receives changes as they happen, so the site never has to poll. Watching the market needs no login; private events go only to the logged-in owner, whom SignalR finds by the name in the login cookie:
+
+  | Event | Who gets it | Payload |
+  |---|---|---|
+  | `BookUpdated` | everyone | `{ bids, asks }`, the same 10 levels per side as `GET /book` |
+  | `TradeExecuted` | everyone | `{ price, quantity, side, time }`; `side` is the side of the incoming order |
+  | `BalanceChanged` | each trader whose balance changed (both sides of a trade) | `{ usdAvailable, usdReserved, goldAvailable, goldReserved }` |
+  | `OrderChanged` | the owner of the order | `{ orderId, side, type, price, quantity, remaining, status, createdAt }`; `status` is `Open`, `Filled` or `Cancelled` |
+
+  Events are produced inside the same piece of work that changed the book, and one sender sends them in that order, so a client never sees an older book after a newer one.
+- One-minute candles: `CandleBuilder` puts each trade into the candle of its minute (open, high, low, close, volume). On startup the candles are rebuilt from the `trades` table.
+- **Next:** the website (SvelteKit), then bots.
 
 The walkthrough below describes how the finished exchange will behave.
 
@@ -181,11 +193,11 @@ Browser (SvelteKit) / Bots
 - [x] Accounts, fund reservation, double-entry settlement
 - [x] Sign-up and log-in with a cookie; orders only for logged-in users
 - [x] PostgreSQL journal and recovery after a restart
-- [ ] Live updates over SignalR
+- [x] Live updates over SignalR, order book depth, one-minute candles
 - [ ] Live UI: order book, trades, order form, balances
 - [ ] Bots and public demo
 - [ ] Race test, crash-recovery test, benchmarks
-- [ ] Candlestick chart and leaderboard
+- [ ] Candlestick chart on the site and leaderboard
 
 ## Accounts
 

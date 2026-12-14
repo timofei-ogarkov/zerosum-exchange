@@ -1,14 +1,82 @@
-using ZeroSum.Engine;
+using System.Security.Claims;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Identity;
 using ZeroSum.Api;
+using ZeroSum.Api.Auth;
+using ZeroSum.Engine;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
+{
+    options.Cookie.Name = "zerosum.auth";
+    options.Events.OnRedirectToLogin = context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return Task.CompletedTask;
+    };
+    options.Events.OnRedirectToAccessDenied = context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    };
+});
+builder.Services.AddAuthorization();
 var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
 var processor = new OrderBookProcessor(new BitmapOrderBook());
 var ledger = new Ledger();
 var orders = new Dictionary<long, Order>();
+var users = new Dictionary<string, User>(StringComparer.OrdinalIgnoreCase);
+var hasher = new PasswordHasher<User>();
+var userNamePattern = new Regex("^[A-Za-z0-9]{3,20}$");
 long nextId = 1;
+
+app.MapPost("/auth/register", async (RegisterRequest request, HttpContext http) =>
+{
+    if (request.UserName is null || !userNamePattern.IsMatch(request.UserName))
+    {
+        return Results.BadRequest(new { error = "User name must be 3 to 20 letters or digits" });
+    }
+    if (request.Email is null || !request.Email.Contains('@'))
+    {
+        return Results.BadRequest(new { error = "Email is not valid" });
+    }
+    if (request.Password is null || request.Password.Length < 8)
+    {
+        return Results.BadRequest(new { error = "Password must be at least 8 characters" });
+    }
+    var user = new User { UserName = request.UserName, Email = request.Email.Trim().ToLowerInvariant() };
+    user.PasswordHash = hasher.HashPassword(user, request.Password);
+    var error = await processor.ExecuteAsync(book =>
+    {
+        if (users.ContainsKey(user.UserName))
+        {
+            return "User name is taken";
+        }
+        if (users.Values.Any(u => u.Email == user.Email))
+        {
+            return "Email is already registered";
+        }
+        user.Id = users.Count + 1;
+        users[user.UserName] = user;
+        var account = ledger.Open(user.UserName);
+        account.Deposit(Asset.Usd, 10000m);
+        account.Deposit(Asset.Gold, 10m);
+        return null;
+    });
+    if (error is not null)
+    {
+        return Results.Conflict(new { error });
+    }
+    await http.SignInAsync(CreatePrincipal(user.UserName));
+    return Results.Created("/me", new { userName = user.UserName });
+});
 
 app.MapGet("/book", async () => await processor.ExecuteAsync(book => new {bestBid = book.BestBid(), bestAsk = book.BestAsk()}));
 app.MapPost("/orders", async (OrderRequest request) =>
@@ -144,6 +212,13 @@ app.MapGet("/accounts/{traderId}", async (string traderId) =>
     });
 });
 app.Run();
+
+static ClaimsPrincipal CreatePrincipal(string userName)
+{
+    var claims = new[] { new Claim(ClaimTypes.Name, userName) };
+    return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
+}
+
 public partial class Program
 {
 }

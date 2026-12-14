@@ -39,4 +39,45 @@ public class AuthEndpointTests
 
     Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
   }
+
+  [Fact]
+  public async Task Login_RightPassword_ReturnsOk()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+    await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
+    await client.PostAsync("/auth/logout", null);
+
+    var response = await client.PostAsJsonAsync("/auth/login", new { userName = "anna", password = "secret123" });
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    Assert.Contains(response.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("zerosum.auth="));
+  }
+
+  [Fact]
+  public async Task Login_WrongPassword_ReturnsUnauthorized()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+    await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
+    await client.PostAsync("/auth/logout", null);
+
+    var wrongPassword = await client.PostAsJsonAsync("/auth/login", new { userName = "anna", password = "secret124" });
+    var unknownUser = await client.PostAsJsonAsync("/auth/login", new { userName = "nobody", password = "secret123" });
+
+    Assert.Equal(HttpStatusCode.Unauthorized, wrongPassword.StatusCode);
+    Assert.Equal(HttpStatusCode.Unauthorized, unknownUser.StatusCode);
+  }
+
+  [Fact]
+  public async Task Login_ByEmail_ReturnsOk()
+  {
+    var factory = new WebApplicationFactory<Program>();
+    var client = factory.CreateClient();
+    await client.PostAsJsonAsync("/auth/register", new { userName = "anna", email = "anna@example.com", password = "secret123" });
+
+    var response = await client.PostAsJsonAsync("/auth/login", new { userName = "Anna@Example.com", password = "secret123" });
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+  }
 }

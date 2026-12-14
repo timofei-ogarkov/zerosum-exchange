@@ -78,6 +78,42 @@ app.MapPost("/auth/register", async (RegisterRequest request, HttpContext http) 
     return Results.Created("/me", new { userName = user.UserName });
 });
 
+app.MapPost("/auth/login", async (LoginRequest request) =>
+{
+    var user = await processor.ExecuteAsync(book => FindUser(request.UserName));
+    if (user is null || user.PasswordHash is null || request.Password is null
+        || hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
+    {
+        return Results.Json(new { error = "Wrong user name or password" }, statusCode: StatusCodes.Status401Unauthorized);
+    }
+    return Results.SignIn(CreatePrincipal(user.UserName));
+});
+
+app.MapPost("/auth/logout", () => Results.SignOut());
+
+User? FindUser(string? nameOrEmail)
+{
+    if (string.IsNullOrWhiteSpace(nameOrEmail))
+    {
+        return null;
+    }
+    User? user;
+    if (nameOrEmail.Contains('@'))
+    {
+        var email = nameOrEmail.Trim().ToLowerInvariant();
+        user = users.Values.FirstOrDefault(u => u.Email == email);
+    }
+    else
+    {
+        users.TryGetValue(nameOrEmail, out user);
+    }
+    if (user is null || user.IsDeleted)
+    {
+        return null;
+    }
+    return user;
+}
+
 app.MapGet("/book", async () => await processor.ExecuteAsync(book => new {bestBid = book.BestBid(), bestAsk = book.BestAsk()}));
 app.MapPost("/orders", async (OrderRequest request) =>
 {

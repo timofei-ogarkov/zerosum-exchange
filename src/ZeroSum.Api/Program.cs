@@ -48,6 +48,7 @@ var live = app.Services.GetRequiredService<LiveUpdates>();
 var processor = new OrderBookProcessor(new BitmapOrderBook());
 var ledger = new Ledger();
 var orders = new Dictionary<long, Order>();
+var candles = new CandleBuilder();
 var hasher = new PasswordHasher<User>();
 var userNamePattern = new Regex("^[A-Za-z0-9]{3,20}$");
 long nextId = 1;
@@ -164,6 +165,12 @@ async Task<User?> FindUserAsync(string? nameOrEmail)
 }
 
 app.MapGet("/book", async () => await processor.ExecuteAsync(BookView.From));
+app.MapGet("/candles", async (int? minutes) =>
+{
+    var count = Math.Clamp(minutes ?? 60, 1, CandleBuilder.MaxCandles);
+    return await processor.ExecuteAsync(book => candles.Last(count));
+});
+
 app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
 {
     var traderId = user.Identity!.Name!;
@@ -227,6 +234,7 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
                     Quantity = trade.Quantity,
                     ExecutedAt = order.Timestamp
                 });
+                candles.Add(trade.Price, trade.Quantity, order.Timestamp);
                 live.ToAll("TradeExecuted", new TradeView(trade.Price, trade.Quantity, order.OrderSide, order.Timestamp));
                 if (buy.Price!.Value > trade.Price)
                 {
@@ -434,6 +442,10 @@ await processor.ExecuteAsync(book =>
         orders[order.Id] = order;
     }
     nextId = (db.Orders.Max(o => (long?)o.Id) ?? 0) + 1;
+    foreach (var trade in db.Trades.OrderBy(t => t.Id).Select(t => new { t.Price, t.Quantity, t.ExecutedAt }).ToList())
+    {
+        candles.Add(trade.Price, trade.Quantity, trade.ExecutedAt);
+    }
     return true;
 });
 

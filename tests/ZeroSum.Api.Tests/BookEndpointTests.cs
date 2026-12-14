@@ -384,6 +384,27 @@ public class BookEndpointTests
     Assert.Equal(new[] { (99.00m, 4m) }, bids);
   }
 
+  [Fact]
+  public async Task PostOrder_BuyWalksTwoLevels_SettlesBothTrades()
+  {
+    using var factory = new ExchangeFactory(_db.NewDatabase());
+    var anna = await CreateLoggedInClientAsync(factory, "anna");
+    var bob = await CreateLoggedInClientAsync(factory, "bob");
+
+    await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 100.00m, quantity = 1m });
+    await PlaceOrderAsync(bob, new { side = "Sell", type = "Limit", price = 102.00m, quantity = 2m });
+    var response = await anna.PostAsJsonAsync("/orders", new { side = "Buy", type = "Limit", price = 102.00m, quantity = 3m });
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    var annaMe = await GetMeAsync(anna);
+    Assert.Equal(9696.00m, annaMe.GetProperty("usdAvailable").GetDecimal());
+    Assert.Equal(0m, annaMe.GetProperty("usdReserved").GetDecimal());
+    Assert.Equal(13m, annaMe.GetProperty("goldAvailable").GetDecimal());
+    var bobMe = await GetMeAsync(bob);
+    Assert.Equal(10304.00m, bobMe.GetProperty("usdAvailable").GetDecimal());
+    Assert.Empty((await anna.GetFromJsonAsync<JsonElement>("/orders/mine")).EnumerateArray());
+  }
+
   private static async Task<decimal?> BestAskAsync(HttpClient client)
   {
     var book = await client.GetFromJsonAsync<JsonElement>("/book");

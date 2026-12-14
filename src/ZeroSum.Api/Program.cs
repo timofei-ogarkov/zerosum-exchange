@@ -232,14 +232,10 @@ app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
                 {
                     ledger.Get(buy.TraderId).Release(Asset.Usd, (buy.Price.Value - trade.Price) * trade.Quantity);
                 }
-                if (buy.IsFilled)
-                {
-                    orders.Remove(buy.Id);
-                }
-                if (sell.IsFilled)
-                {
-                    orders.Remove(sell.Id);
-                }
+            }
+            foreach (var filled in touched.Values.Where(o => o.IsFilled))
+            {
+                orders.Remove(filled.Id);
             }
             var status = order.IsFilled ? OrderStatus.Filled : OrderStatus.Open;
             if (order.Type == OrderType.Market && order.RemainingQuantity > 0)

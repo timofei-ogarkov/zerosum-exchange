@@ -11,6 +11,97 @@ No real money, no crypto. It is a training ground and an engineering showcase.
 - **Live demo:** *planned*
 - **Stack:** C# / .NET 10, ASP.NET Core, SignalR, PostgreSQL, SvelteKit
 
+![The trading screen: account panel, live price chart, order book and order form](docs/screenshots/trade.png)
+
+| Intro | Portfolio | Chat |
+|---|---|---|
+| ![Intro screen with the live zero-sum check](docs/screenshots/intro.png) | ![Portfolio: total value, USD and GOLD, open orders](docs/screenshots/portfolio.png) | ![Global chat between players](docs/screenshots/chat.png) |
+
+*Screenshots use demo players.*
+
+## Run it on your computer
+
+This part is for people who have never run a project like this. No programming knowledge is needed. The first time takes about 15 minutes, mostly downloads.
+
+### 1. Install four programs
+
+| Program | What it does here | Where to get it |
+|---|---|---|
+| Git | downloads the project | Mac: open Terminal and run `xcode-select --install`. Windows: [git-scm.com](https://git-scm.com/downloads) |
+| .NET 10 SDK | runs the exchange server | [dotnet.microsoft.com/download/dotnet/10.0](https://dotnet.microsoft.com/download/dotnet/10.0), take the **SDK** for your system |
+| Docker Desktop | runs the database | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/). On a Mac, [OrbStack](https://orbstack.dev) works too |
+| Node.js | builds the website | [nodejs.org](https://nodejs.org), the **LTS** version (20 or newer) |
+
+Open a terminal: on a Mac press Cmd+Space, type *Terminal* and press Enter; on Windows open *PowerShell*. Check that everything is installed:
+
+```
+git --version
+dotnet --version
+docker --version
+node --version
+```
+
+Each command should print a version number. The one from `dotnet` must start with `10`. If a command answers *command not found*, install that program again and open a new terminal window.
+
+### 2. Download the project
+
+```
+git clone https://github.com/timofei-ogarkov/zerosum-exchange.git
+cd zerosum-exchange
+```
+
+The project is now in a folder called `zerosum-exchange` in your home folder. Every command below runs from this folder.
+
+### 3. Start Docker
+
+Open Docker Desktop (or OrbStack) like any other app and wait until it says it is running. To check, run `docker ps`: it should print a table header, not an error.
+
+### 4. Build the website
+
+```
+cd web
+npm install
+npm run build
+cd ..
+```
+
+Do this once now, and again each time you download a new version of the project.
+
+### 5. Start the exchange
+
+```
+docker compose up -d db
+dotnet run --project src/ZeroSum.Api
+```
+
+The first command starts the database, the second starts the exchange. Wait for the line `Now listening on: http://localhost:5068`. Leave this window open: closing it stops the exchange.
+
+### 6. Open the site
+
+Open [http://localhost:5068](http://localhost:5068) in your browser, press **Enter the exchange**, then **Create account**. You get 10,000 USD and 10 GOLD of play money.
+
+A trade needs two people, a buyer and a seller. To try it alone, open a private window (Cmd+Shift+N in Chrome, Cmd+Shift+P in Safari), create a second account there and sell GOLD from it; then buy it from the first window.
+
+### Stop and start again
+
+To stop, press Ctrl+C in the terminal window with the exchange, then run `docker compose stop db`. Your accounts and balances are kept.
+
+To start again later: open Docker, open a terminal, run `cd zerosum-exchange`, then step 5.
+
+To get the newest version: `git pull`, then steps 4 and 5.
+
+### If something goes wrong
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `Cannot connect to the Docker daemon` | Docker is not running | Open Docker Desktop or OrbStack, wait a minute, try again |
+| `address already in use` with `5068` | The exchange is already running in another window | Use that window, or close it and start again |
+| The page at localhost:5068 is blank or *not found* | The website was not built | Do step 4, then refresh the page |
+| *Offline* in the corner of the site | The exchange window was closed or stopped | Do step 5 again |
+| `The current .NET SDK does not support targeting .NET 10.0` | An older .NET is installed | Install the .NET 10 SDK from step 1 |
+| `User name is taken` | Someone already has that name | Pick another name |
+| The site looks old after an update | The browser kept the old version | Refresh with Cmd+Shift+R (Ctrl+Shift+R on Windows) |
+
 ## Where it is now
 
 - `Order`: an order with side, type, price and quantities. Filling more than the remaining quantity is rejected.
@@ -71,7 +162,8 @@ No real money, no crypto. It is a training ground and an engineering showcase.
 
   Events are produced inside the same piece of work that changed the book, and one sender sends them in that order, so a client never sees an older book after a newer one.
 - One-minute candles: `CandleBuilder` puts each trade into the candle of its minute (open, high, low, close, volume). On startup the candles are rebuilt from the `trades` table.
-- **Next:** the website (SvelteKit), then bots.
+- The website (SvelteKit) in `web/`: live order book, chart, order form, portfolio, leaderboard and chat. See [Run it on your computer](#run-it-on-your-computer).
+- **Next:** bots.
 
 The walkthrough below describes how the finished exchange will behave.
 

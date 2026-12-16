@@ -133,7 +133,7 @@ These are the cases the project is built to survive:
 | The network drops and the browser resends the same order | Same idempotency key, so no duplicate order. |
 | The server crashes in the middle of trading | On restart the engine rebuilds the order book from its journal, and every balance matches to the cent. |
 
-### 6. Leaderboard *(planned)*
+### 6. Leaderboard
 
 Each participant's portfolio is valued at the current price, so you can see who made the most money today: the people or the bots.
 
@@ -194,10 +194,10 @@ Browser (SvelteKit) / Bots
 - [x] Sign-up and log-in with a cookie; orders only for logged-in users
 - [x] PostgreSQL journal and recovery after a restart
 - [x] Live updates over SignalR, order book depth, one-minute candles
-- [ ] Live UI: order book, trades, order form, balances
+- [x] Live UI: order book, trades, order form, balances, chat
 - [ ] Bots and public demo
 - [ ] Race test, crash-recovery test, benchmarks
-- [ ] Candlestick chart on the site and leaderboard
+- [x] Candlestick chart on the site and leaderboard
 
 ## Accounts
 
@@ -236,6 +236,31 @@ curl -b cookies.txt -X POST http://localhost:5068/orders -H "Content-Type: appli
 curl http://localhost:5068/book
 curl -b cookies.txt -X DELETE http://localhost:5068/orders/1
 ```
+
+## Website
+
+The site lives in `web/` (SvelteKit). You need Node.js 20 or newer.
+
+For development, keep the API running in one terminal (`dotnet run --project src/ZeroSum.Api`) and start the site in another:
+
+```
+cd web
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. Requests to the API and the SignalR hub go through the Vite proxy to http://localhost:5068 (set `ZEROSUM_API` to use another address).
+
+To serve the site from the API itself, build it once:
+
+```
+cd web
+npm run build
+```
+
+The build goes to `src/ZeroSum.Api/wwwroot`, and the site opens at http://localhost:5068.
+
+Chat history is kept in memory and is lost when the API restarts.
 
 *Coming soon:* `docker compose up` will start the API, the frontend and the database.
 

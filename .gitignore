@@ -484,3 +484,4 @@ $RECYCLE.BIN/
 # Site build output (npm run build in web/)
 src/ZeroSum.Api/wwwroot/
 web/.svelte-kit/
+.fuse_hidden*

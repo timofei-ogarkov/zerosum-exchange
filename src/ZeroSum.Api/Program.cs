@@ -48,9 +48,13 @@ builder.Services.AddSignalR().AddJsonProtocol(options =>
     options.PayloadSerializerOptions.Converters.Add(new DecimalJsonConverter());
 });
 builder.Services.AddSingleton<LiveUpdates>();
+builder.Services.AddSingleton<ChatStore>();
+builder.Services.AddSingleton<Presence>();
 builder.Services.AddDbContextFactory<ExchangeDbContext>((services, options) =>
     options.UseNpgsql(services.GetRequiredService<IConfiguration>().GetConnectionString("Exchange")));
 var app = builder.Build();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -101,8 +105,8 @@ app.MapPost("/auth/register", async (RegisterRequest request, HttpContext http) 
         }
         db.Users.Add(user);
         ledger.Open(user.UserName);
-        ledger.Fund(user.UserName, Asset.Usd, 10000m);
-        ledger.Fund(user.UserName, Asset.Gold, 10m);
+        ledger.Fund(user.UserName, Asset.Usd, StartUsd);
+        ledger.Fund(user.UserName, Asset.Gold, StartGold);
         return null;
     });
     if (error is not null)
@@ -189,6 +193,61 @@ app.MapGet("/candles", async (int? minutes) =>
     var count = Math.Clamp(minutes ?? 60, 1, CandleBuilder.MaxCandles);
     return await processor.ExecuteAsync(book => candles.Last(count));
 });
+
+app.MapGet("/trades", async (int? limit) =>
+{
+    var count = Math.Clamp(limit ?? 50, 1, 200);
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var rows = await db.Trades.OrderByDescending(t => t.Id).Take(count).ToListAsync();
+    // The order that arrived later took liquidity, so its side is the side of the trade.
+    return rows.Select(t => new TradeView(t.Price, t.Quantity, t.BuyOrderId > t.SellOrderId ? Side.Buy : Side.Sell, t.ExecutedAt)).ToList();
+});
+
+app.MapGet("/ledger/check", async () =>
+{
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var sums = await db.LedgerEntries
+        .GroupBy(e => e.Asset)
+        .Select(g => new { Asset = g.Key, Amount = g.Sum(e => e.Amount) })
+        .ToListAsync();
+    var usd = sums.Where(s => s.Asset == Asset.Usd).Sum(s => s.Amount);
+    var gold = sums.Where(s => s.Asset == Asset.Gold).Sum(s => s.Amount);
+    return new { usd, gold, balanced = usd == 0 && gold == 0, checkedAt = DateTimeOffset.UtcNow };
+});
+
+app.MapGet("/leaderboard", async () =>
+{
+    await using var db = await dbFactory.CreateDbContextAsync();
+    var price = await db.Trades.OrderByDescending(t => t.Id).Select(t => (decimal?)t.Price).FirstOrDefaultAsync();
+    var deleted = await db.Users.Where(u => u.IsDeleted).Select(u => u.UserName).ToListAsync();
+    var sums = await db.LedgerEntries
+        .Where(e => e.TraderId != Ledger.BankId)
+        .GroupBy(e => new { e.TraderId, e.Asset })
+        .Select(g => new { g.Key.TraderId, g.Key.Asset, Amount = g.Sum(e => e.Amount) })
+        .ToListAsync();
+    var goldPrice = price ?? 0m;
+    var entries = sums
+        .Where(s => !deleted.Contains(s.TraderId))
+        .GroupBy(s => s.TraderId)
+        .Select(g =>
+        {
+            var usd = g.Where(s => s.Asset == Asset.Usd).Sum(s => s.Amount);
+            var gold = g.Where(s => s.Asset == Asset.Gold).Sum(s => s.Amount);
+            var value = usd + gold * goldPrice;
+            return new { UserName = g.Key, Value = value, Profit = value - (StartUsd + StartGold * goldPrice) };
+        })
+        .OrderByDescending(e => e.Value)
+        .ThenBy(e => e.UserName)
+        .Select((e, i) => new { rank = i + 1, userName = e.UserName, value = e.Value, profit = e.Profit })
+        .ToList();
+    return new { price, entries };
+});
+
+app.MapGet("/presence", (Presence presence) => presence.Snapshot());
+
+app.MapGet("/chat/global", (ChatStore chat) => chat.Global());
+
+app.MapGet("/chat/direct", (ChatStore chat, ClaimsPrincipal user) => chat.DirectFor(user.Identity!.Name!)).RequireAuthorization();
 
 app.MapPost("/orders", async (OrderRequest request, ClaimsPrincipal user) =>
 {
@@ -484,6 +543,8 @@ static ClaimsPrincipal CreatePrincipal(string userName)
 public partial class Program
 {
     public const decimal QuantityStep = 0.0001m;
+    public const decimal StartUsd = 10_000m;
+    public const decimal StartGold = 10m;
 }
 
 enum CancelOutcome
